@@ -41,10 +41,9 @@ capitals.
 ### Reuse
 
 - The `kith` binary MUST depend on `uffda-runtime`, `uffda-heap`, and
-  `uffda-build` at git revision
-  `bdd9526d9d5de96ecf8125180dfe56fcb4433f9f` (Uffda 0.11.0). The pin MUST
-  be that commit. It MUST NOT be a branch name and MUST NOT be `@main`. It
-  MUST NOT fork or vendor Uffda's matcher, evaluator, or value heap.
+  `uffda-build` at Uffda release tag `0.11.0`. The pin MUST be that tag.
+  It MUST NOT be a commit hash, a branch name, or `@main`. It MUST NOT
+  fork or vendor Uffda's matcher, evaluator, or value heap.
 - Grammar sources MUST import Uffda's published tokenizer, pattern, and
   expression grammars rather than copying them. The released `uffda` CLI
   resolves that import as a semver range and does not resolve a git
@@ -97,7 +96,7 @@ is taken on crates.io by an unrelated project.
 | `kith` | GitHub Release assets `kith-{version}-{target}` | parse `.kith` source. It embeds the grammar and depends on `kith-runtime` |
 
 `kith-runtime` holds `ast`, `doc`, `codec`, `dispatch`, `host`, `interpreter`,
-and `builtin`. It depends on `uffda-runtime` at the revision in
+and `builtin`. It depends on `uffda-runtime` at the release tag in
 [Reuse](#reuse). It accepts a `Program`
 value. Parsing `.kith` text and embedding `kith.lang.uff` stay in the CLI
 package.
