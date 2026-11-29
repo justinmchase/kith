@@ -1055,13 +1055,13 @@ checksum = "b6f5e870be6c3b371b77fe0ee0bafb859fa4964b4404c27de1d380043c4dda20"
 
 [[package]]
 name = "uffda-build"
-version = "0.10.9"
-source = "git+https://github.com/justinmchase/uffda?rev=61c06f3eb2dff9f9f399e110754691024b06e468#61c06f3eb2dff9f9f399e110754691024b06e468"
+version = "0.11.0"
+source = "git+https://github.com/justinmchase/uffda?rev=bdd9526d9d5de96ecf8125180dfe56fcb4433f9f#bdd9526d9d5de96ecf8125180dfe56fcb4433f9f"
 
 [[package]]
 name = "uffda-codec"
-version = "0.10.9"
-source = "git+https://github.com/justinmchase/uffda?rev=61c06f3eb2dff9f9f399e110754691024b06e468#61c06f3eb2dff9f9f399e110754691024b06e468"
+version = "0.11.0"
+source = "git+https://github.com/justinmchase/uffda?rev=bdd9526d9d5de96ecf8125180dfe56fcb4433f9f#bdd9526d9d5de96ecf8125180dfe56fcb4433f9f"
 dependencies = [
  "base64 0.22.1",
  "num-bigint",
@@ -1073,8 +1073,8 @@ dependencies = [
 
 [[package]]
 name = "uffda-heap"
-version = "0.10.9"
-source = "git+https://github.com/justinmchase/uffda?rev=61c06f3eb2dff9f9f399e110754691024b06e468#61c06f3eb2dff9f9f399e110754691024b06e468"
+version = "0.11.0"
+source = "git+https://github.com/justinmchase/uffda?rev=bdd9526d9d5de96ecf8125180dfe56fcb4433f9f#bdd9526d9d5de96ecf8125180dfe56fcb4433f9f"
 dependencies = [
  "gc-arena",
  "uffda-heap-derive",
@@ -1082,8 +1082,8 @@ dependencies = [
 
 [[package]]
 name = "uffda-heap-derive"
-version = "0.10.9"
-source = "git+https://github.com/justinmchase/uffda?rev=61c06f3eb2dff9f9f399e110754691024b06e468#61c06f3eb2dff9f9f399e110754691024b06e468"
+version = "0.11.0"
+source = "git+https://github.com/justinmchase/uffda?rev=bdd9526d9d5de96ecf8125180dfe56fcb4433f9f#bdd9526d9d5de96ecf8125180dfe56fcb4433f9f"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -1093,8 +1093,8 @@ dependencies = [
 
 [[package]]
 name = "uffda-runtime"
-version = "0.10.9"
-source = "git+https://github.com/justinmchase/uffda?rev=61c06f3eb2dff9f9f399e110754691024b06e468#61c06f3eb2dff9f9f399e110754691024b06e468"
+version = "0.11.0"
+source = "git+https://github.com/justinmchase/uffda?rev=bdd9526d9d5de96ecf8125180dfe56fcb4433f9f#bdd9526d9d5de96ecf8125180dfe56fcb4433f9f"
 dependencies = [
  "base64 0.22.1",
  "bs58",

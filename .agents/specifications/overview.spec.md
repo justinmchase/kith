@@ -123,7 +123,7 @@ everything outside a machine's control. The language MUST stay checkable.
 ## Open questions
 
 - **Uffda version.** Library crates are pinned to commit
-  `61c06f3eb2dff9f9f399e110754691024b06e468`, not a branch and not `@main`.
+  `bdd9526d9d5de96ecf8125180dfe56fcb4433f9f` (Uffda 0.11.0), not a branch and not `@main`.
   A crates.io release that contains that commit SHOULD replace the pin.
   Coleslaw SHOULD follow Kith's Uffda rather than the other way around.
 - **Syntax spelling.** The first-slice declaration form is frozen in

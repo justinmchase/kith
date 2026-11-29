@@ -42,10 +42,9 @@ capitals.
 
 - The `kith` binary MUST depend on `uffda-runtime`, `uffda-heap`, and
   `uffda-build` at git revision
-  `61c06f3eb2dff9f9f399e110754691024b06e468` (the merge of the symbol
-  literal onto Uffda main). The pin MUST be that commit. It MUST NOT be a
-  branch name and MUST NOT be `@main`. It MUST NOT fork or vendor Uffda's
-  matcher, evaluator, or value heap.
+  `bdd9526d9d5de96ecf8125180dfe56fcb4433f9f` (Uffda 0.11.0). The pin MUST
+  be that commit. It MUST NOT be a branch name and MUST NOT be `@main`. It
+  MUST NOT fork or vendor Uffda's matcher, evaluator, or value heap.
 - Grammar sources MUST import Uffda's published tokenizer, pattern, and
   expression grammars rather than copying them. The released `uffda` CLI
   resolves that import as a semver range and does not resolve a git
