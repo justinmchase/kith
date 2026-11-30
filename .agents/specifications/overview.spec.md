@@ -122,9 +122,9 @@ everything outside a machine's control. The language MUST stay checkable.
 
 ## Open questions
 
-- **Uffda version.** Library crates are pinned to commit
-  `61c06f3eb2dff9f9f399e110754691024b06e468`, not a branch and not `@main`.
-  A crates.io release that contains that commit SHOULD replace the pin.
+- **Uffda version.** Library crates are pinned to Uffda release tag
+  `0.11.0`, not a commit hash, not a branch, and not `@main`.
+  A crates.io release of that same version SHOULD replace the pin.
   Coleslaw SHOULD follow Kith's Uffda rather than the other way around.
 - **Syntax spelling.** The first-slice declaration form is frozen in
   [components](./components.spec.md#declaration) and

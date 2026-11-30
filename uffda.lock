@@ -1,10 +1,10 @@
 {
   "specifiers": {
-    "jsr:@justinmchase/uffda@^0.10.8": "0.10.8"
+    "jsr:@justinmchase/uffda@^0.11.0": "0.11.0"
   },
   "jsr": {
-    "@justinmchase/uffda@0.10.8": {
-      "integrity": "dee1481831cba72717b6f9bb2ba242e924213576cdfaad6db0ff7d00fd95b77f"
+    "@justinmchase/uffda@0.11.0": {
+      "integrity": "5a6c8763e43ac3fe1c0ec37a82be9a78d83e848518afb4eacb0ae01e90fc1af6"
     }
   }
 }
