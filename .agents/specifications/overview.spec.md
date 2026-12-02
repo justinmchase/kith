@@ -133,6 +133,3 @@ everything outside a machine's control. The language MUST stay checkable.
   silently change that form. `contract` and `fulfills` are specified in
   [contracts](./contracts.spec.md) and are not a silent change to that
   form.
-- **Space.** Whether Kith exports a `space` beside `component` and
-  `contract`, and what it would contain beyond a module, is not decided.
-  [Contracts](./contracts.spec.md#open-questions) records it.

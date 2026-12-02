@@ -38,7 +38,7 @@ verify it cite it with `req:{id}`.
 - [A claim is not coverage](./contracts/001-claim-is-not-coverage.requirement.md)
 - [A reply must match a claimed contract](./contracts/002-reply-must-match.requirement.md)
 - [A mock records and does not fail](./contracts/003-mock-records.requirement.md)
-- [An expectation's projection is the reply](./contracts/004-expectation-reply.requirement.md)
+- [Each message consumes one expectation](./contracts/004-expectation-reply.requirement.md)
 - [Record is answered by a message](./contracts/005-record-message.requirement.md)
 - [A contract port accepts a claim](./contracts/006-contract-port.requirement.md)
 

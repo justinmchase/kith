@@ -1,28 +1,34 @@
 ---
 id: contracts-004
-title: The first matching expectation's projection is the mock's reply
+title: Each inbound message consumes one expectation and sends its replies
 spec_ref: .agents/specifications/contracts.spec.md#the-mock
 ---
 
-# An expectation's projection is the reply
+# An expectation's projection is the replies
 
 ## Requirement
 
 Preconditions:
 
-- `Mock` is constructed with `contract: Ping` and two expectations, in
-  order: `@Ping { host: "example.com" } -> @Pong { host: host, rtt: 1 }`,
-  then `@Ping { host: host } -> @Unreachable { host: host }`.
+- `Mock` is constructed with `contract: Ping` and this script, in order:
+  - `@Ping { host: host } -> []`
+  - `@Ping { host: host } -> [ [@Pong, { host: host, rtt: 1 }], [@Done, { host: host }] ]`
+  - `@Ping { host: host } -> [ [@Pong, { host: host, rtt: 2 }] ]`
+- The parent sends `@Ping { host: "example.com" }` three times.
 
 Expected behavior:
 
-- `@Ping { host: "example.com" }` MUST `send up`
-  `@Pong { host: "example.com", rtt: 1 }`.
-- `@Ping { host: "other.example" }` MUST `send up`
-  `@Unreachable { host: "other.example" }`.
-- The first matching expectation MUST win.
-- Both messages MUST be in the record, in that order, before the reply is
-  sent.
+- The projection MUST be an expression. A bare `@Pong { host: host, rtt: 1 }`
+  beside the arrow is not one.
+- The first message MUST send nothing and MUST consume the first step.
+- The second message MUST `send up` `[@Pong, { host: "example.com", rtt: 1 }]`
+  and then `[@Done, { host: "example.com" }]`, in that order, and MUST
+  consume the second step.
+- The third message MUST `send up`
+  `[@Pong, { host: "example.com", rtt: 2 }]`.
+- A message that does not match the unconsumed step MUST NOT consume it
+  and MUST NOT `send up`.
+- All three messages MUST be in the record, in that order.
 
 Postconditions:
 

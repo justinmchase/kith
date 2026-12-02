@@ -24,9 +24,11 @@ capitals.
 - **Fulfillment claim**: the contracts a component declaration names. Zero is
   a valid claim. The claim is not proof that the component's handlers cover
   those contracts.
-- **Expectation**: a Uffda pattern held by one mock instance. The pattern's
-  projection is the reply. Names the pattern binds are in scope for that
-  projection.
+- **Expectation**: one step in a mock's script. It is a Uffda pattern whose
+  projection is an array of replies. Each reply is one message, written as
+  an array a Then pattern matches. An empty projection sends nothing. Names
+  the pattern binds are in scope for the projection. A step is consumed when
+  a message matches it.
 - **Record**: the ordered list of inbound messages a mock has accepted.
   The inspection message is not part of the list.
 
@@ -139,11 +141,16 @@ component. It is not a declaration form. Construction sets its fields.
 Parentheses stay field setters.
 
 - `contract` is the one contract this instance claims.
-- `expects` is an ordered list of expectations. The setter's value is that
-  list of patterns. This field is the one construction argument whose
+- `expects` is an ordered script of expectations. The setter's value is
+  that list of patterns. This field is the one construction argument whose
   value is patterns rather than a general expression. No other field grows
   that exception, and `on`, `else`, and `reply` MUST NOT appear inside the
   parentheses.
+- A projection MUST be an expression. `@Pong { host: host, rtt: 1 }` is two
+  message values beside each other, which `send up` accepts and a pattern
+  projection does not. The expression for that one message is the array
+  `[@Pong, { host: host, rtt: 1 }]`. A Then pattern matches that array.
+  The projection of a step is an array of those messages.
 
 ```kith
 import "kith:mock" Mock;
@@ -153,8 +160,12 @@ export scene Test {
     ping = Mock(
       contract: Ping,
       expects: [
-        @Ping { host: "example.com" } -> @Pong { host: host, rtt: 1 },
-        @Ping { host: host } -> @Unreachable { host: host }
+        @Ping { host: host } -> [],
+        @Ping { host: host } -> [
+          [@Pong, { host: host, rtt: 1 }],
+          [@Done, { host: host }]
+        ],
+        @Ping { host: host } -> [ [@Pong, { host: host, rtt: 2 }] ]
       ]
     );
   }
@@ -162,18 +173,23 @@ export scene Test {
 ```
 
 `Box` declares `ping: Ping`. `Mock` claims `Ping` because `contract` is
-`Ping`. `host` in a projection is the `host` that pattern bound.
+`Ping`. `host` in a projection is the `host` that pattern bound. The first
+`@Ping` sends nothing. The second sends `@Pong` and then `@Done`. The
+third sends `@Pong` with `rtt` 2.
 
 - The mock's machine is one start state whose handler is `else`. Every
   inbound message is handled. An unmatched `send to` does not occur.
 - For every inbound message other than `@Record`, the mock MUST append
-  that message to the record, then match it against `expects` in order.
-- If an expectation matches, the mock MUST `send up` the projection. That
-  reply is checked by [runtime verification](#runtime-verification).
-- If no expectation matches, the mock MUST NOT fail the send and MUST NOT
-  `send up`. The turn ends. The message remains in the record. The mock
-  MUST NOT invent a reply. A value that is not an outbound message of the
-  contract would fail the reply check, so silence is the non-error default.
+  that message to the record, then match it against the first expectation
+  that has not been consumed.
+- If that expectation matches, the mock MUST consume it and `send up` each
+  message in the projection, in order. Each of those sends is checked by
+  [runtime verification](#runtime-verification). An empty projection
+  consumes the step and sends nothing.
+- If that expectation does not match, or every expectation has been
+  consumed, the mock MUST NOT fail the send, MUST NOT consume a step, and
+  MUST NOT `send up`. The turn ends. The message remains in the record.
+  The mock MUST NOT invent a reply.
 - `@Record` MUST NOT be appended. The mock MUST `send up`
   `@Record { messages: record }`, where `record` is the messages accepted
   so far, in arrival order. That reply is the mock's inspection. It MUST
@@ -195,14 +211,18 @@ on up @Record { messages: [ @Ping { host: "example.com" } ] } {
   reject that mock, and would also reject a component whose `else` matches
   patterns it holds. The runtime checks the reply that was actually sent.
 - **Expectations are patterns.** A pattern projection (`pattern ->
-  expression`) already binds names and computes the reply. Putting `on`
+  expression`) already binds names and computes a value. Putting `on`
   and `else` inside `()` would be a second handler language in the field
-  setter list. `()` sets `contract` and `expects`.
-- **Silence is the default.** The non-error behavior has to leave the
-  `send to` successful and leave a record. Inventing `@Pong` or
-  `@Unreachable` would report a result the expectation did not name, and
-  a reply outside the contract fails the reply check. No reply is the
-  behavior that does neither.
+  setter list. `()` sets `contract` and `expects`. The right-hand side is
+  one expression, so a reply is an array, and several replies are an array
+  of those arrays. Trying every expectation on every message would make
+  the first `@Ping` win forever, so `rtt` could not be 1 and then 2. A
+  step is consumed so the next message sees the next projection, including
+  an empty one.
+- **Silence is a projection.** An empty array is the step that accepts the
+  message and sends nothing. When the current step does not match, or the
+  script is finished, the mock also sends nothing and does not fail.
+  Inventing `@Pong` would report a result nobody wrote.
 - **Inbound stays open.** `@Record` is not an inbound `Ping`. A component
   may also accept a message the contract does not name and still claim the
   contract. Closing the inbound side would make both illegal. The check
@@ -213,11 +233,6 @@ on up @Record { messages: [ @Ping { host: "example.com" } ] } {
 
 ## Open questions
 
-- **Space.** Kith was asked to export `component`, `contract`, and `space`.
-  This chapter specifies the first two. What a space contains, and how it
-  differs from a module, is not decided.
-- **A default reply.** Whether a contract may name one outbound pattern as
-  the reply a mock sends when no expectation matches, instead of silence.
 - **Closed inbound.** Whether a delivered message that matches no inbound
   pattern of any claimed contract should fail, with `@Record` exempt.
 - **Several contracts on one mock.** `Mock` takes one `contract`. A mock
@@ -225,3 +240,6 @@ on up @Record { messages: [ @Ping { host: "example.com" } ] } {
 - **Rejecting a projection early.** Whether check should reject an
   expectation whose projection cannot match the contract, without treating
   the fulfillment claim itself as proof of coverage.
+- **A step that repeats.** The script is consumed. A later message after
+  the last step is recorded and gets no reply. A step that stays current
+  and matches again is not specified.
