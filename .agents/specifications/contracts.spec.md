@@ -60,7 +60,15 @@ export contract Ping {
   A contract MAY list more than one of either.
 - A contract MUST have at least one pattern. An empty contract MUST fail
   check.
-- A contract MUST NOT declare a field, a port, or a state.
+- A contract MUST NOT declare a field, a port, a state, or a state name.
+- A parent MUST NOT read a child's machine state, fields, or mailbox. The
+  parent acts by sending messages and learns by the messages that come
+  back, as [components](./components.spec.md#identity-and-lifetime) already
+  requires of a release. A fact the parent must know is an outbound message
+  the child sends when it becomes true.
+- Two components that claim one contract MAY use different states. The
+  mock's single `else` state and another component's machine can both
+  claim `Ping`.
 - A contract's name MUST be unique among the contracts and components in
   its module.
 
@@ -205,6 +213,11 @@ on up @Record { messages: [ @Ping { host: "example.com" } ] } {
 
 ## Why this design
 
+- **A contract has no states.** The parent cannot see a child's machine.
+  The messages are the only shared surface. Naming `Waiting` in `Ping`
+  would force `NetPing` and `Mock` to be the same machine, which is the
+  inheritance Kith does not have. When the parent must hear that the child
+  is waiting, the child `send up`s that fact.
 - **A claim is not coverage.** The mock's expectations exist on the
   instance, after construction. Check never sees them as `on` clauses.
   Treating `fulfills Ping` as proof that every `@Ping` is handled would
