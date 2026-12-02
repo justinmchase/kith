@@ -42,8 +42,13 @@ capitals.
 - Check MUST fail if a construction names an unknown kind.
 - Check MUST fail if two children under one parent use the same port name.
 - Check MUST fail if a parent instance omits a declared port.
-- Check MUST fail if `name = Kind()` does not match the port's declared kind
-  (`a: A` filled with `a = B()`).
+- When a port's declared kind is a component, check MUST fail if
+  `name = Kind()` does not match that component (`a: A` filled with
+  `a = B()`).
+- When a port's declared kind is a [contract](./contracts.spec.md#ports),
+  check MUST accept a fill whose component claims that contract, and MUST
+  fail a fill whose component does not. Check MUST NOT require the
+  component to cover the contract.
 - Check MUST fail if `name = Kind()` names a port the parent kind does not
   declare.
 - `kith run` and `World::start` MUST run the unique exported scene of the

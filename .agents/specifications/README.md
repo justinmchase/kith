@@ -20,6 +20,8 @@ primitives rather than redefining them.
 - [Components](./components.spec.md): kinds, fields, ports, state machines,
   `send to` / `send down` / `send up`, the declaration syntax, and the syntax
   tree.
+- [Contracts](./contracts.spec.md): message protocols, the fulfillment claim,
+  the runtime check, and the built-in `Mock`.
 - [Scenes](./scenes.spec.md): the instance tree, port fills, unnamed children,
   and Uffda-shaped import/export.
 - [Dispatch](./dispatch.spec.md): the runtime that treats components and

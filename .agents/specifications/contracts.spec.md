@@ -1,0 +1,227 @@
+# Contracts
+
+This chapter defines contracts, the claim that a component fulfills one, how
+the runtime checks that claim, and the built-in mock. Components, ports, and
+handlers are defined in [components](./components.spec.md). Filling a port is
+defined in [scenes](./scenes.spec.md). Terms are defined in the
+[glossary](./glossary.spec.md).
+
+## Conventions
+
+The key words MUST, MUST NOT, SHOULD, SHOULD NOT, and MAY are to be interpreted
+as described in RFC 2119 and RFC 8174 when, and only when, they appear in all
+capitals.
+
+## Definitions
+
+- **Contract**: a named message protocol. It lists the inbound messages a
+  participant accepts and the outbound messages it may send. It has no state
+  machine, no fields, and no ports.
+- **Inbound pattern**: a Uffda pattern. A message that matches it is one of
+  the contract's inbound messages.
+- **Outbound pattern**: a Uffda pattern. A message that matches it is one of
+  the contract's outbound messages.
+- **Fulfillment claim**: the contracts a component declaration names. Zero is
+  a valid claim. The claim is not proof that the component's handlers cover
+  those contracts.
+- **Expectation**: a Uffda pattern held by one mock instance. The pattern's
+  projection is the reply. Names the pattern binds are in scope for that
+  projection.
+- **Record**: the ordered list of inbound messages a mock has accepted.
+  The inspection message is not part of the list.
+
+## Axioms
+
+- A contract is not a component. A component that claims a contract does not
+  become a kind of that contract, and it does not inherit a machine.
+- Matching a message against a contract uses Uffda's matcher. A contract does
+  not add a second one.
+- Naming a contract in a claim does not add a handler.
+- A reply is a `send up`. Any other send is not a contract reply.
+
+## Constraints
+
+### Declaring a contract
+
+- A contract MUST be declared with `contract` and a name, and MUST list its
+  inbound and outbound patterns:
+
+```kith
+export contract Ping {
+  in @Ping { host: string };
+  out @Pong { host: string, rtt: number };
+  out @Unreachable { host: string };
+}
+```
+
+- `in` introduces an inbound pattern. `out` introduces an outbound pattern.
+  A contract MAY list more than one of either.
+- A contract MUST have at least one pattern. An empty contract MUST fail
+  check.
+- A contract MUST NOT declare a field, a port, or a state.
+- A contract's name MUST be unique among the contracts and components in
+  its module.
+
+### Claiming a contract
+
+- A component claims the contracts it fulfills on its declaration. Omitting
+  the claim means it fulfills none.
+
+```kith
+export component NetPing fulfills Ping {
+  start {
+    on @Ping { host: host } {
+      send up @Pong { host: host, rtt: 1 };
+    }
+  }
+}
+```
+
+- Several contracts are written as a comma-separated list
+  (`fulfills Ping, Probe`). Each name MUST resolve to a contract. An unknown
+  name MUST fail check.
+- Check MUST NOT treat the claim as proof that the component fulfills the
+  contract. In particular, check MUST NOT require every inbound pattern to
+  have a handler, MUST NOT require every outbound pattern to be produced,
+  and MUST NOT accept the claim as a substitute for either of those.
+- A component that claims `Ping` and has no handler for `@Ping` MUST still
+  parse and check. Coverage is not what the claim means.
+
+### Runtime verification
+
+- The runtime MUST be able to test one message against one contract's
+  inbound patterns and against its outbound patterns.
+- A component that claims no contract is not checked by this chapter. Its
+  sends follow [components](./components.spec.md#routing).
+- When a component that claims one or more contracts `send up`s a reply,
+  that reply MUST match an outbound pattern of at least one claimed
+  contract. A reply that matches none MUST fail that send, with a
+  diagnostic naming the component and the contracts it claims. The failure
+  happens when the reply is sent, not because the component was declared.
+- An inbound message that matches no inbound pattern of the claimed
+  contracts MUST still be delivered. The runtime MUST NOT reject it for
+  being outside the contract. A component may handle messages the contract
+  does not name, including by `else`.
+- The runtime MUST NOT, at check or at startup, walk the contract and
+  require a handler for each inbound pattern.
+
+### Dynamic handling
+
+- A component MUST be able to handle a message without an `on` clause
+  written for that message's shape. `else` is that handler, as
+  [components](./components.spec.md#declaration) defines it, and it is a
+  successful match. A `send to` fails only when no handler matches,
+  including `else`.
+- A handler MUST be able to match the received message against pattern
+  values chosen for that instance, in order, and use the first matching
+  pattern's projection as a value. Those pattern values are Uffda patterns.
+  The matcher is the same matcher an `on` clause uses.
+- Patterns written as `on` clauses remain the usual way a component handles
+  a message. Pattern values are how an instance handles a message whose
+  shape was not fixed in the component declaration.
+
+### Ports
+
+- A port's declared kind MAY be a component or a contract.
+- When the kind is a component, the scene MUST fill it with that component,
+  as [scenes](./scenes.spec.md#constraints) requires.
+- When the kind is a contract, the scene MUST fill it with a component that
+  claims that contract. Check verifies the claim. Check MUST NOT require
+  the component's handlers, or a mock's expectations, to cover the
+  contract.
+
+## Mechanism
+
+### The mock
+
+`Mock` is the built-in component imported from `kith:mock`. It is a
+component. It is not a declaration form. Construction sets its fields.
+Parentheses stay field setters.
+
+- `contract` is the one contract this instance claims.
+- `expects` is an ordered list of expectations. The setter's value is that
+  list of patterns. This field is the one construction argument whose
+  value is patterns rather than a general expression. No other field grows
+  that exception, and `on`, `else`, and `reply` MUST NOT appear inside the
+  parentheses.
+
+```kith
+import "kith:mock" Mock;
+
+export scene Test {
+  Box() {
+    ping = Mock(
+      contract: Ping,
+      expects: [
+        @Ping { host: "example.com" } -> @Pong { host: host, rtt: 1 },
+        @Ping { host: host } -> @Unreachable { host: host }
+      ]
+    );
+  }
+}
+```
+
+`Box` declares `ping: Ping`. `Mock` claims `Ping` because `contract` is
+`Ping`. `host` in a projection is the `host` that pattern bound.
+
+- The mock's machine is one start state whose handler is `else`. Every
+  inbound message is handled. An unmatched `send to` does not occur.
+- For every inbound message other than `@Record`, the mock MUST append
+  that message to the record, then match it against `expects` in order.
+- If an expectation matches, the mock MUST `send up` the projection. That
+  reply is checked by [runtime verification](#runtime-verification).
+- If no expectation matches, the mock MUST NOT fail the send and MUST NOT
+  `send up`. The turn ends. The message remains in the record. The mock
+  MUST NOT invent a reply. A value that is not an outbound message of the
+  contract would fail the reply check, so silence is the non-error default.
+- `@Record` MUST NOT be appended. The mock MUST `send up`
+  `@Record { messages: record }`, where `record` is the messages accepted
+  so far, in arrival order. That reply is the mock's inspection. It MUST
+  NOT be required to match an outbound pattern of the claimed contract.
+- A parent asserts the record by sending `@Record` and matching the reply.
+  There is no assertion statement. The record is the mock's state.
+
+```kith
+on up @Record { messages: [ @Ping { host: "example.com" } ] } {
+  complete;
+}
+```
+
+## Why this design
+
+- **A claim is not coverage.** The mock's expectations exist on the
+  instance, after construction. Check never sees them as `on` clauses.
+  Treating `fulfills Ping` as proof that every `@Ping` is handled would
+  reject that mock, and would also reject a component whose `else` matches
+  patterns it holds. The runtime checks the reply that was actually sent.
+- **Expectations are patterns.** A pattern projection (`pattern ->
+  expression`) already binds names and computes the reply. Putting `on`
+  and `else` inside `()` would be a second handler language in the field
+  setter list. `()` sets `contract` and `expects`.
+- **Silence is the default.** The non-error behavior has to leave the
+  `send to` successful and leave a record. Inventing `@Pong` or
+  `@Unreachable` would report a result the expectation did not name, and
+  a reply outside the contract fails the reply check. No reply is the
+  behavior that does neither.
+- **Inbound stays open.** `@Record` is not an inbound `Ping`. A component
+  may also accept a message the contract does not name and still claim the
+  contract. Closing the inbound side would make both illegal. The check
+  that does happen is on the way out.
+- **Inspection is a message.** A parent cannot read a child's fields. The
+  record is answered by `@Record`, and that answer is exempt from the
+  contract because it is not a contract reply.
+
+## Open questions
+
+- **Space.** Kith was asked to export `component`, `contract`, and `space`.
+  This chapter specifies the first two. What a space contains, and how it
+  differs from a module, is not decided.
+- **A default reply.** Whether a contract may name one outbound pattern as
+  the reply a mock sends when no expectation matches, instead of silence.
+- **Closed inbound.** Whether a delivered message that matches no inbound
+  pattern of any claimed contract should fail, with `@Record` exempt.
+- **Several contracts on one mock.** `Mock` takes one `contract`. A mock
+  that claims more than one is not specified.
+- **Rejecting a projection early.** Whether check should reject an
+  expectation whose projection cannot match the contract, without treating
+  the fulfillment claim itself as proof of coverage.

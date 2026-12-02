@@ -14,8 +14,8 @@ capitals.
 
 - A chapter MUST use a term from this glossary only with the meaning given here.
 - A keyword that names one of these concepts MUST be the term itself (for
-  example `component`, `scene`, `send`, `to`, `else`, `goto`, `complete`,
-  `after`, `up`, `down`, `self`, `init`, `or`).
+  example `component`, `contract`, `scene`, `send`, `to`, `else`, `goto`,
+  `complete`, `after`, `up`, `down`, `self`, `init`, `or`).
 - A new concept MUST be added here before a chapter relies on it.
 - Kith MUST NOT take Coleslaw's domain terms (aggregate, manager, reactor,
   controller, command, event as Coleslaw defines them). Those belong to
@@ -40,8 +40,14 @@ capitals.
 - **Scene**: a named instance tree that constructs component kinds, fills
   ports, and may add unnamed children.
 - **Port**: a typed named slot on a component for one child
-  (`name: Kind;`). `Kind` is a component. The scene fills it.
+  (`name: Kind;`). `Kind` is a component or a
+  [contract](./contracts.spec.md). The scene fills it.
   `send to name` addresses that instance.
+- **Contract**: a named message protocol: inbound patterns and outbound
+  patterns. It is not a component. A component may claim zero or more
+  contracts. The claim is not proof that its handlers cover them.
+  [Contracts](./contracts.spec.md) define the claim, the runtime check,
+  and `Mock`.
 
 ## Uffda
 

@@ -21,10 +21,13 @@ capitals.
   into only the states those clauses name
   ([state-scoped fields](#state-scoped-fields)).
 - **Port**: a typed named slot for one child instance, filled by a scene.
+  The type is a component or a [contract](./contracts.spec.md#ports).
 
 ## Axioms
 
-- A component is a kind. It is not a kind of another component.
+- A component is a kind. It is not a kind of another component. Claiming a
+  contract is not that relationship
+  ([contracts](./contracts.spec.md#axioms)).
 - An instance other than the root has exactly one parent.
 - An instance's machine state changes only by completing a transition.
 - The only communication that causes behavior is a message.
