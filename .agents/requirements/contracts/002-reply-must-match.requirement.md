@@ -21,6 +21,8 @@ Expected behavior:
 - When that handler sends `@Nope`, the runtime MUST fail the send.
 - The diagnostic MUST name `NetPing` and `Ping`.
 - A `send up` of `@Pong { host: "example.com", rtt: 1 }` MUST succeed.
+- A mock expectation whose projection is `[ [@Nope] ]` MUST pass check.
+  The failure MUST wait until that projection is sent.
 
 Postconditions:
 

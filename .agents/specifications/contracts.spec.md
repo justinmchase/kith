@@ -110,10 +110,14 @@ export component NetPing fulfills Ping {
   happens when the reply is sent, not because the component was declared.
 - An inbound message that matches no inbound pattern of the claimed
   contracts MUST still be delivered. The runtime MUST NOT reject it for
-  being outside the contract. A component may handle messages the contract
-  does not name, including by `else`.
+  being outside the contract. A component MAY handle messages the contract
+  does not name, including by `else`. Inbound is open. `@Record` is one
+  such message, and it is not a special exemption.
 - The runtime MUST NOT, at check or at startup, walk the contract and
   require a handler for each inbound pattern.
+- Check MUST NOT reject an expectation because its projection might fail
+  the outbound patterns. A projection that sends `@Nope` checks. The
+  failure is the `send up`, under the rule above.
 
 ### Dynamic handling
 
@@ -148,7 +152,10 @@ export component NetPing fulfills Ping {
 component. It is not a declaration form. Construction sets its fields.
 Parentheses stay field setters.
 
-- `contract` is the one contract this instance claims.
+- `contract` is the one contract this instance claims. A mock MUST claim
+  exactly one contract. A component that claims `Ping` and `Probe` is two
+  mocks, one for each. Check MUST fail a `Mock` construction that omits
+  `contract` or names something that is not a contract.
 - `expects` is an ordered script of expectations. The setter's value is
   that list of patterns. This field is the one construction argument whose
   value is patterns rather than a general expression. No other field grows
@@ -194,10 +201,12 @@ third sends `@Pong` with `rtt` 2.
   message in the projection, in order. Each of those sends is checked by
   [runtime verification](#runtime-verification). An empty projection
   consumes the step and sends nothing.
+- A step is consumed once. It MUST NOT be offered to a later message.
+  The same reply on two arrivals is two steps.
 - If that expectation does not match, or every expectation has been
   consumed, the mock MUST NOT fail the send, MUST NOT consume a step, and
   MUST NOT `send up`. The turn ends. The message remains in the record.
-  The mock MUST NOT invent a reply.
+  The mock MUST NOT invent a reply. A finished script does not start again.
 - `@Record` MUST NOT be appended. The mock MUST `send up`
   `@Record { messages: record }`, where `record` is the messages accepted
   so far, in arrival order. That reply is the mock's inspection. It MUST
@@ -241,18 +250,6 @@ on up @Record { messages: [ @Ping { host: "example.com" } ] } {
   contract. Closing the inbound side would make both illegal. The check
   that does happen is on the way out.
 - **Inspection is a message.** A parent cannot read a child's fields. The
-  record is answered by `@Record`, and that answer is exempt from the
-  contract because it is not a contract reply.
-
-## Open questions
-
-- **Closed inbound.** Whether a delivered message that matches no inbound
-  pattern of any claimed contract should fail, with `@Record` exempt.
-- **Several contracts on one mock.** `Mock` takes one `contract`. A mock
-  that claims more than one is not specified.
-- **Rejecting a projection early.** Whether check should reject an
-  expectation whose projection cannot match the contract, without treating
-  the fulfillment claim itself as proof of coverage.
-- **A step that repeats.** The script is consumed. A later message after
-  the last step is recorded and gets no reply. A step that stays current
-  and matches again is not specified.
+  record is answered by `@Record`. That reply is not an outbound message of
+  the claimed contract, and the inbound side is open, so neither check
+  rejects it.

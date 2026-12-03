@@ -19,6 +19,9 @@ Expected behavior:
 
 - `NetPing` and `Mock` MUST pass check.
 - `Clock` MUST fail check because it does not claim `Ping`.
+- `Mock(contract: Ping, expects: [])` claims `Ping` only. A construction
+  that names two contracts, or omits `contract`, MUST fail check. Two
+  contracts are two mocks.
 - Check MUST NOT require `NetPing` or the mock's expectations to cover
   `Ping`.
 - A port whose kind is the component `NetPing`, filled with a different

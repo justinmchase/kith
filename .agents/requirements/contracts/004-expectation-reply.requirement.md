@@ -29,6 +29,9 @@ Expected behavior:
 - A message that does not match the unconsumed step MUST NOT consume it
   and MUST NOT `send up`.
 - All three messages MUST be in the record, in that order.
+- A fourth `@Ping { host: "example.com" }` MUST send nothing. It MUST NOT
+  replay the first step. It MUST be appended to the record. The send MUST
+  NOT fail.
 
 Postconditions:
 
