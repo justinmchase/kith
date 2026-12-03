@@ -21,6 +21,4 @@ Expected behavior:
 
 Postconditions:
 
-- Tests for this requirement are not in the tree yet. They belong in
-  `tests/interpreter.rs` (`req:contracts-003`) when `kith:mock` is
-  implemented.
+- Tests: `tests/interpreter.rs` (`req:contracts-003`).

@@ -57,6 +57,9 @@ enum Callee {
 
 struct InstanceState {
     kind: String,
+    /// Contracts this instance claims. A mock's claim is the contract it was
+    /// constructed with. Empty means this chapter does not check its replies.
+    claims: Vec<String>,
     parent: Option<ActorId>,
     children: Vec<ChildRef>,
     fields: HashMap<String, Doc>,
@@ -144,6 +147,7 @@ impl World {
         if program.kind(&scene.root.component).is_none() {
             return Err(Error::new(format!("unknown kind {}", scene.root.component)));
         }
+        check_contracts(program)?;
         for component in &program.components {
             if component.start_state().is_none() {
                 return Err(Error::new(format!(
@@ -624,6 +628,14 @@ impl World {
             );
             instances.insert(id, restore_instance(&entry)?);
         }
+        for instance in instances.values_mut() {
+            if let Some(component) = program.component(&instance.kind) {
+                instance.claims = component.fulfills.clone();
+            }
+            if let Some(builtin::Driver::Mock(script)) = &instance.driver {
+                instance.claims = vec![script.contract.clone()];
+            }
+        }
         let mut routes = HashMap::new();
         if let Some(list) = doc::items(&doc::get(&snapshot, "routes").unwrap_or_else(doc::null)) {
             for entry in list {
@@ -878,23 +890,30 @@ impl World {
             .ok_or_else(|| Error::new(format!("kind {kind} has no start")))?
             .name
             .clone();
-        if !args.is_empty() && kind != "Timer" && kind != "Random" {
-            return Err(Error::new(format!(
-                "{kind} does not take construction arguments"
-            )));
-        }
         let named = named_args(args)?;
-        for name in named.keys() {
-            if !component.fields.iter().any(|field| field.name == *name) {
-                return Err(Error::new(format!("unknown field {name}")));
+        let mock = if kind == "Mock" {
+            Some(mock_script(&self.program, &named)?)
+        } else {
+            if !args.is_empty() && kind != "Timer" && kind != "Random" {
+                return Err(Error::new(format!(
+                    "{kind} does not take construction arguments"
+                )));
             }
-        }
+            for name in named.keys() {
+                if !component.fields.iter().any(|field| field.name == *name) {
+                    return Err(Error::new(format!("unknown field {name}")));
+                }
+            }
+            None
+        };
         let mut fields = HashMap::new();
         for field in &component.fields {
             if !field_in_state(field, &start) {
                 continue;
             }
-            let value = if let Some(expression) = named.get(field.name.as_str()) {
+            let value = if kind == "Mock" {
+                doc::null()
+            } else if let Some(expression) = named.get(field.name.as_str()) {
                 self.eval(expression, &HashMap::new())?
             } else if let Some(init) = &field.init {
                 self.eval(init, &HashMap::new())?
@@ -923,10 +942,17 @@ impl World {
         self.next_id += 1;
         self.dispatcher.register(id);
         let field_json = project_map(&fields)?;
+        let mut claims = component.fulfills.clone();
+        let mut driver = self.driver_for(kind);
+        if let Some(script) = mock {
+            claims = vec![script.contract.clone()];
+            driver = Some(Driver::Mock(script));
+        }
         self.instances.insert(
             id,
             InstanceState {
                 kind: kind.to_string(),
+                claims,
                 parent,
                 children: Vec::new(),
                 fields,
@@ -935,7 +961,7 @@ impl World {
                 completed: false,
                 completion: None,
                 completion_json: None,
-                driver: self.driver_for(kind),
+                driver,
             },
         );
         if kind == "Stdout" {
@@ -1260,6 +1286,7 @@ impl World {
                         .parent
                         .ok_or_else(|| Error::new("send up from root"))?;
                     self.enqueue_send(
+                        id,
                         parent,
                         message,
                         after.as_ref(),
@@ -1280,6 +1307,7 @@ impl World {
                         .map(|child| child.id);
                     if let Some(child_id) = child_id {
                         self.enqueue_send(
+                            id,
                             child_id,
                             message,
                             after.as_ref(),
@@ -1291,6 +1319,7 @@ impl World {
                         let (targets, route) = self.field_targets(id, port)?;
                         for target in targets {
                             self.enqueue_send(
+                                id,
                                 target,
                                 message,
                                 after.as_ref(),
@@ -1313,6 +1342,7 @@ impl World {
                     }
                     for child_id in self.select_children(id) {
                         self.enqueue_send(
+                            id,
                             child_id,
                             message,
                             after.as_ref(),
@@ -1340,6 +1370,7 @@ impl World {
                 }
                 Statement::Send { message, after } => {
                     self.enqueue_send(
+                        id,
                         id,
                         message,
                         after.as_ref(),
@@ -1475,6 +1506,7 @@ impl World {
 
     fn enqueue_send(
         &mut self,
+        from: ActorId,
         to: ActorId,
         message: &Json,
         after: Option<&Json>,
@@ -1499,6 +1531,9 @@ impl World {
         }
         if !any_async {
             let value = assemble_slots(slots);
+            if route == Route::Up {
+                self.check_authored_reply(from, &value)?;
+            }
             if let Some(after) = after {
                 let delay = self.delay_ms(after, bindings)?;
                 self.timers.push(Timer {
@@ -1838,6 +1873,11 @@ impl World {
                 self.instances.get_mut(&id).expect("actor").driver = Some(Driver::Store(stored));
                 replies
             }
+            Driver::Mock(script) => {
+                let (script, replies) = self.drive_mock(script, message)?;
+                self.instances.get_mut(&id).expect("actor").driver = Some(Driver::Mock(script));
+                replies
+            }
             Driver::Edge(driver) => {
                 let symbols = driver.speaks_symbols();
                 let replies = self.drive_edge(id, driver, message)?;
@@ -1848,6 +1888,9 @@ impl World {
                 }
             }
         };
+        for reply in &replies {
+            self.check_authored_reply(id, reply)?;
+        }
         let Some(parent) = parent else {
             return Ok(vec![]);
         };
@@ -1855,6 +1898,65 @@ impl World {
             .into_iter()
             .map(|reply| (parent, reply, Route::Up))
             .collect())
+    }
+
+    /// Append every inbound message except `@Record`, then consume at most
+    /// the first expectation that has not been used. A step that does not
+    /// match stays for the next message. Silence is an empty projection or
+    /// a step that did not match. `@Record` answers with the record and is
+    /// not itself recorded.
+    fn drive_mock(
+        &mut self,
+        mut script: builtin::MockScript,
+        message: &Doc,
+    ) -> Result<(builtin::MockScript, Vec<Doc>), Error> {
+        if doc::as_symbol(message).as_deref() == Some("Record") {
+            let reply = doc::array([
+                doc::symbol("Record"),
+                doc::object([("messages", doc::array(script.record.iter().cloned()))]),
+            ]);
+            return Ok((script, vec![reply]));
+        }
+        script.record.push(message.clone());
+        if script.cursor >= script.steps.len() {
+            return Ok((script, Vec::new()));
+        }
+        let step = script.steps[script.cursor].clone();
+        let Some(bindings) = match_program(&step.pattern, message, &self.program.rules)? else {
+            return Ok((script, Vec::new()));
+        };
+        script.cursor += 1;
+        let replies = self.projection_messages(&step.expression, &bindings)?;
+        Ok((script, replies))
+    }
+
+    fn check_authored_reply(&self, from: ActorId, message: &Doc) -> Result<(), Error> {
+        let Some(instance) = self.instances.get(&from) else {
+            return Ok(());
+        };
+        if instance.claims.is_empty() {
+            return Ok(());
+        }
+        if instance.kind == "Mock" && record_reply(message) {
+            return Ok(());
+        }
+        if matches_outbound(&self.program, &instance.claims, message)? {
+            return Ok(());
+        }
+        Err(Error::new(format!(
+            "{} reply did not match {}",
+            instance.kind,
+            instance.claims.join(", ")
+        )))
+    }
+
+    fn projection_messages(
+        &mut self,
+        expression: &Json,
+        bindings: &HashMap<String, Doc>,
+    ) -> Result<Vec<Doc>, Error> {
+        let value = self.eval(expression, bindings)?;
+        doc::items(&value).ok_or_else(|| Error::new("expectation projection must be an array"))
     }
 
     fn drive_edge(
@@ -2645,13 +2747,193 @@ fn check_routes(component: &crate::ast::Component) -> Result<(), Error> {
     Ok(())
 }
 
+fn check_contracts(program: &Program) -> Result<(), Error> {
+    let mut names = HashSet::new();
+    for contract in &program.contracts {
+        if !names.insert(contract.name.as_str()) {
+            return Err(Error::new(format!("duplicate contract {}", contract.name)));
+        }
+        if program.component(&contract.name).is_some() {
+            return Err(Error::new(format!(
+                "{} is both a contract and a component",
+                contract.name
+            )));
+        }
+        if contract.patterns.is_empty() {
+            return Err(Error::new(format!("contract {} is empty", contract.name)));
+        }
+        for pattern in &contract.patterns {
+            if pattern.kind != "in" && pattern.kind != "out" {
+                return Err(Error::new(format!(
+                    "contract {} has an unknown pattern",
+                    contract.name
+                )));
+            }
+        }
+    }
+    for component in &program.components {
+        for name in &component.fulfills {
+            if program.contract(name).is_none() {
+                return Err(Error::new(format!(
+                    "{} fulfills unknown contract {name}",
+                    component.name
+                )));
+            }
+        }
+    }
+    Ok(())
+}
+
+fn is_mock(program: &Program, name: &str) -> bool {
+    name == "Mock" && program.host_kinds.iter().any(|kind| kind == "Mock")
+}
+
+fn check_mock_args(program: &Program, args: &[ConstructArg]) -> Result<(), Error> {
+    let named = named_args(args)?;
+    mock_script(program, &named).map(|_| ())
+}
+
+fn mock_script(
+    program: &Program,
+    named: &HashMap<&str, &Json>,
+) -> Result<builtin::MockScript, Error> {
+    let Some(expression) = named.get("contract") else {
+        return Err(Error::new("Mock requires contract"));
+    };
+    let Some(name) = reference_name(expression) else {
+        return Err(Error::new("Mock contract must name one contract"));
+    };
+    if program.contract(name).is_none() {
+        return Err(Error::new(format!(
+            "Mock contract {name} is not a contract"
+        )));
+    }
+    for key in named.keys() {
+        if *key != "contract" && *key != "expects" {
+            return Err(Error::new(format!("unknown field {key}")));
+        }
+    }
+    let steps = match named.get("expects") {
+        Some(expression) => expectation_steps(expression)?,
+        None => Vec::new(),
+    };
+    Ok(builtin::MockScript::new(name, steps))
+}
+
+fn expectation_steps(expression: &Json) -> Result<Vec<builtin::MockStep>, Error> {
+    if expression.get("kind").and_then(Json::as_str) != Some("expectations") {
+        return Err(Error::new("Mock expects a list of expectations"));
+    }
+    let items = expression
+        .get("items")
+        .and_then(Json::as_array)
+        .ok_or_else(|| Error::new("Mock expects a list of expectations"))?;
+    let mut steps = Vec::with_capacity(items.len());
+    for item in items {
+        let pattern = item
+            .get("pattern")
+            .cloned()
+            .ok_or_else(|| Error::new("expectation is missing a pattern"))?;
+        let expression = item
+            .get("expression")
+            .cloned()
+            .ok_or_else(|| Error::new("expectation is missing a projection"))?;
+        if expression.get("kind").and_then(Json::as_str) != Some("array") {
+            return Err(Error::new("expectation projection must be an array"));
+        }
+        steps.push(builtin::MockStep {
+            pattern,
+            expression,
+        });
+    }
+    Ok(steps)
+}
+
+fn reference_name(expression: &Json) -> Option<&str> {
+    if expression.get("kind").and_then(Json::as_str) == Some("reference") {
+        expression.get("name").and_then(Json::as_str)
+    } else {
+        None
+    }
+}
+
+fn claims_contract(program: &Program, instance: &Instance, contract: &str) -> bool {
+    if is_mock(program, &instance.component) {
+        return mock_script(program, &named_args(&instance.args).unwrap_or_default())
+            .is_ok_and(|script| script.contract == contract);
+    }
+    program
+        .component(&instance.component)
+        .is_some_and(|component| component.fulfills.iter().any(|name| name == contract))
+}
+
+fn accept_port_fill(
+    program: &Program,
+    port: &str,
+    expected: &str,
+    child: &Instance,
+    scene: bool,
+) -> Result<(), Error> {
+    if program.contract(expected).is_some() {
+        if claims_contract(program, child, expected) {
+            return Ok(());
+        }
+        return Err(Error::new(format!(
+            "port {port} expects {expected} but {} does not claim it",
+            child.component
+        )));
+    }
+    if child.component != expected {
+        let filled = if scene {
+            format!("scene filled {}", child.component)
+        } else {
+            format!("was filled with {}", child.component)
+        };
+        return Err(Error::new(format!(
+            "port {port} expects {expected} but {filled}"
+        )));
+    }
+    Ok(())
+}
+
+fn record_reply(message: &Doc) -> bool {
+    if doc::as_symbol(message).as_deref() == Some("Record") {
+        return true;
+    }
+    let Some(items) = doc::items(message) else {
+        return false;
+    };
+    items
+        .first()
+        .and_then(|item| doc::as_symbol(item))
+        .as_deref()
+        == Some("Record")
+}
+
+fn matches_outbound(program: &Program, claims: &[String], message: &Doc) -> Result<bool, Error> {
+    for name in claims {
+        let Some(contract) = program.contract(name) else {
+            continue;
+        };
+        for pattern in &contract.patterns {
+            if pattern.kind != "out" {
+                continue;
+            }
+            if match_program(&pattern.pattern, message, &program.rules)?.is_some() {
+                return Ok(true);
+            }
+        }
+    }
+    Ok(false)
+}
+
 fn check_ports(program: &Program, ports: &[crate::ast::Port]) -> Result<(), Error> {
     let mut port_names = HashSet::new();
     for port in ports {
         if !port_names.insert(port.name.as_str()) {
             return Err(Error::new(format!("duplicate port {}", port.name)));
         }
-        if program.kind(&port.component).is_none() {
+        if program.contract(&port.component).is_none() && program.kind(&port.component).is_none() {
             return Err(Error::new(format!("unknown port kind {}", port.component)));
         }
     }
@@ -2900,6 +3182,9 @@ fn check_constructs(program: &Program, component: &crate::ast::Component) -> Res
                     if let Some(key) = key {
                         check_sync(key, &component.name)?;
                     }
+                    if is_mock(program, kind) {
+                        return Err(Error::new("Mock requires contract"));
+                    }
                     check_construct_children(program, kind, children)?;
                 }
             }
@@ -2924,19 +3209,16 @@ fn check_construct_children(
     if !ports.is_empty() {
         let mut filled = HashSet::new();
         for child in children {
+            if is_mock(program, &child.component) {
+                check_mock_args(program, &child.args)?;
+            }
             if let Some(key) = child.key.as_deref() {
                 if !filled.insert(key.to_string()) {
                     return Err(Error::new(format!("duplicate port fill {key}")));
                 }
                 match ports.iter().find(|(name, _)| name == key) {
                     None => return Err(Error::new(format!("unknown port {key}"))),
-                    Some((_, expected)) if expected != &child.component => {
-                        return Err(Error::new(format!(
-                            "port {key} expects {expected} but was filled with {}",
-                            child.component
-                        )));
-                    }
-                    Some(_) => {}
+                    Some((_, expected)) => accept_port_fill(program, key, expected, child, false)?,
                 }
             }
             check_construct_children(program, &child.component, &child.children)?;
@@ -2948,6 +3230,9 @@ fn check_construct_children(
         }
     } else {
         for child in children {
+            if is_mock(program, &child.component) {
+                check_mock_args(program, &child.args)?;
+            }
             check_construct_children(program, &child.component, &child.children)?;
         }
     }
@@ -2955,6 +3240,9 @@ fn check_construct_children(
 }
 
 fn check_instance(program: &Program, node: &Instance) -> Result<(), Error> {
+    if is_mock(program, &node.component) {
+        check_mock_args(program, &node.args)?;
+    }
     let ports: Vec<(String, String)> = {
         let kind = program
             .kind(&node.component)
@@ -2967,19 +3255,16 @@ fn check_instance(program: &Program, node: &Instance) -> Result<(), Error> {
     if !ports.is_empty() {
         let mut filled = HashSet::new();
         for child in &node.children {
+            if is_mock(program, &child.component) {
+                check_mock_args(program, &child.args)?;
+            }
             if let Some(key) = child.key.as_deref() {
                 if !filled.insert(key.to_string()) {
                     return Err(Error::new(format!("duplicate port fill {key}")));
                 }
                 match ports.iter().find(|(name, _)| name == key) {
                     None => return Err(Error::new(format!("unknown port {key}"))),
-                    Some((_, expected)) if expected != &child.component => {
-                        return Err(Error::new(format!(
-                            "port {key} expects {expected} but scene filled {}",
-                            child.component
-                        )));
-                    }
-                    Some(_) => {}
+                    Some((_, expected)) => accept_port_fill(program, key, expected, child, true)?,
                 }
             }
             check_instance(program, child)?;
@@ -3150,6 +3435,7 @@ fn restore_instance(entry: &Doc) -> Result<InstanceState, Error> {
     let completion_json = completion.as_ref().map(project).transpose()?;
     Ok(InstanceState {
         kind,
+        claims: Vec::new(),
         parent,
         children,
         fields,

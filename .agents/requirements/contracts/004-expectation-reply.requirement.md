@@ -11,9 +11,11 @@ spec_ref: .agents/specifications/contracts.spec.md#the-mock
 Preconditions:
 
 - `Mock` is constructed with `contract: Ping` and this script, in order:
-  - `@Ping { host: host } -> []`
-  - `@Ping { host: host } -> [ [@Pong, { host: host, rtt: 1 }], [@Done, { host: host }] ]`
-  - `@Ping { host: host } -> [ [@Pong, { host: host, rtt: 2 }] ]`
+  - `@Ping { host: string } -> []`
+  - `@Ping { host: string } -> [ [@Pong, { host: host, rtt: 1 }], [@Done, { host: host }] ]`
+  - `@Ping { host: string } -> [ [@Pong, { host: host, rtt: 2 }] ]`
+- `Ping` includes outbound `@Done { host: string }`, so the second reply is
+  a message the contract allows.
 - The parent sends `@Ping { host: "example.com" }` three times.
 
 Expected behavior:
@@ -35,6 +37,4 @@ Expected behavior:
 
 Postconditions:
 
-- Tests for this requirement are not in the tree yet. They belong in
-  `tests/interpreter.rs` (`req:contracts-004`) when `kith:mock` is
-  implemented.
+- Tests: `tests/interpreter.rs` (`req:contracts-004`).

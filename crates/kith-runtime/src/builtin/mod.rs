@@ -17,6 +17,7 @@ mod time;
 use crate::ast::{Component, Field, Program, State};
 use crate::doc::{self, Doc};
 use crate::error::Error;
+use serde_json::Value as Json;
 use std::collections::HashMap;
 use uffda_runtime::codec::data::DataDocument;
 use uffda_runtime::resolver::Resolver;
@@ -57,6 +58,34 @@ const CRYPTO: &str = r#"{imports:[] exports:[{kind:"func" name:"hmac_sha256"} {k
 const PROCESS: &str = r#"{imports:[] exports:[{kind:"rule" name:"OptionalValue"} {kind:"rule" name:"RequiredValue"}] rules:[{name:"OptionalValue" parameters:[] pattern:{kind:"or" patterns:[{kind:"type" type:"string"} {kind:"type" type:"null"}]}} {name:"RequiredValue" parameters:[] pattern:{kind:"type" type:"string"}}] funcs:[] decorators:[]}
 "#;
 
+/// One step of a mock script. The pattern is a Uffda pattern. The expression
+/// is the projection, an array of reply messages.
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct MockStep {
+    pub pattern: Json,
+    pub expression: Json,
+}
+
+/// Recorded messages and the expectation script still waiting to be consumed.
+#[derive(Clone, Debug, PartialEq)]
+pub struct MockScript {
+    pub contract: String,
+    pub steps: Vec<MockStep>,
+    pub cursor: usize,
+    pub record: Vec<Doc>,
+}
+
+impl MockScript {
+    pub fn new(contract: impl Into<String>, steps: Vec<MockStep>) -> Self {
+        Self {
+            contract: contract.into(),
+            steps,
+            cursor: 0,
+            record: Vec::new(),
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum Driver {
     Pipe(Pipe),
@@ -65,6 +94,7 @@ pub enum Driver {
     Edge(Edge),
     Random(random::Generator),
     Store(store::Store),
+    Mock(MockScript),
 }
 
 pub fn classify(specifier: &str) -> Result<bool, Error> {
@@ -137,6 +167,7 @@ pub fn initial_driver(kind: &str) -> Option<Driver> {
         "Timer" => Some(Driver::Timer),
         "Random" => Some(Driver::Random(random::Generator::new(0))),
         "Store" => Some(Driver::Store(store::Store::new())),
+        "Mock" => Some(Driver::Mock(MockScript::new(String::new(), Vec::new()))),
         other => edge::kind_for(other).map(|kind| Driver::Edge(Edge::new(kind))),
     }
 }
@@ -161,7 +192,35 @@ pub fn driver_document(driver: &Driver) -> Doc {
         Driver::Edge(driver) => driver.to_document(),
         Driver::Random(generator) => random::to_document(generator),
         Driver::Store(stored) => store::to_document(stored),
+        Driver::Mock(script) => mock_document(script),
     }
+}
+
+fn mock_document(script: &MockScript) -> Doc {
+    let steps = serde_json::to_string(&script.steps).unwrap_or_else(|_| "[]".to_string());
+    doc::object([
+        ("kind", doc::string("mock")),
+        ("contract", doc::string(&script.contract)),
+        ("cursor", doc::number(script.cursor as f64)),
+        ("record", doc::array(script.record.iter().cloned())),
+        ("steps", doc::string(steps)),
+    ])
+}
+
+fn mock_from(value: &Doc) -> Option<Driver> {
+    let contract = doc::as_str(&doc::get(value, "contract")?)?;
+    let cursor = doc::as_u64(&doc::get(value, "cursor").unwrap_or_else(doc::null)).unwrap_or(0);
+    let record = doc::items(&doc::get(value, "record").unwrap_or_else(|| doc::array([])))
+        .unwrap_or_default();
+    let steps = doc::as_str(&doc::get(value, "steps").unwrap_or_else(doc::null))
+        .and_then(|text| serde_json::from_str::<Vec<MockStep>>(&text).ok())
+        .unwrap_or_default();
+    Some(Driver::Mock(MockScript {
+        contract,
+        steps,
+        cursor: cursor as usize,
+        record,
+    }))
 }
 
 pub fn driver_from(value: &Doc) -> Option<Driver> {
@@ -171,6 +230,7 @@ pub fn driver_from(value: &Doc) -> Option<Driver> {
         Some("timer") => Some(Driver::Timer),
         Some("random") => random::from_document(value).map(Driver::Random),
         Some("store") => store::from_document(value).map(Driver::Store),
+        Some("mock") => mock_from(value),
         Some(
             "socket" | "listener" | "http" | "server" | "stdin" | "stdout" | "stderr" | "file"
             | "crypto" | "process",
@@ -220,6 +280,7 @@ fn install(resolver: &mut Resolver) -> Result<(), Error> {
         ("kith:process", PROCESS),
         ("kith:random", EMPTY),
         ("kith:store", EMPTY),
+        ("kith:mock", EMPTY),
     ] {
         let url = Url::parse(specifier).map_err(|error| Error::new(error.to_string()))?;
         resolver.insert_declaration_codec_source(url, source);
@@ -239,6 +300,7 @@ fn component_names(specifier: &str) -> &'static [&'static str] {
         "kith:process" => &["Process"],
         "kith:random" => &["Random"],
         "kith:store" => &["Store"],
+        "kith:mock" => &["Mock"],
         _ => &[],
     }
 }
@@ -259,6 +321,7 @@ fn host_component(name: &str) -> Component {
     Component {
         kind: "component".into(),
         name: name.to_string(),
+        fulfills: Vec::new(),
         fields,
         ports: Vec::new(),
         states: vec![State {
@@ -274,6 +337,8 @@ fn host_component(name: &str) -> Component {
 fn occupied(program: &Program, name: &str) -> Option<&'static str> {
     if program.component(name).is_some() {
         Some("component")
+    } else if program.contract(name).is_some() {
+        Some("contract")
     } else if program.scene(name).is_some() {
         Some("scene")
     } else if program.functions.iter().any(|item| item == name) {

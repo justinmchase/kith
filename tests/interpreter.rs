@@ -24,6 +24,7 @@ fn idle(name: &str, ports: Vec<Port>, handlers: Vec<Handler>) -> Component {
     Component {
         kind: "component".into(),
         name: name.into(),
+        fulfills: vec![],
         fields: vec![],
         ports,
         states: vec![State {
@@ -40,6 +41,7 @@ fn counting(name: &str) -> Component {
     Component {
         kind: "component".into(),
         name: name.into(),
+        fulfills: vec![],
         fields: vec![Field {
             kind: "field".into(),
             name: "seen".into(),
@@ -99,6 +101,7 @@ fn scene_program(components: Vec<Component>, root: Instance) -> Program {
         kind: "program".into(),
         imports: vec![],
         exports,
+        contracts: vec![],
         components,
         scenes: vec![Scene {
             kind: "scene".into(),
@@ -533,6 +536,7 @@ fn unreachable_children_are_destroyed_between_turns() {
     let parent = Component {
         kind: parent.kind,
         name: parent.name,
+        fulfills: vec![],
         fields: vec![
             Field {
                 kind: "field".into(),
@@ -663,6 +667,7 @@ fn a_transition_constructs_an_unnamed_child_that_inits_once() {
     let item = Component {
         kind: item.kind,
         name: item.name,
+        fulfills: vec![],
         fields: vec![field("phase"), field("saw")],
         ports: item.ports,
         states: item.states,
@@ -745,6 +750,7 @@ fn a_transition_constructs_an_unnamed_child_that_inits_once() {
     let parent = Component {
         kind: parent.kind,
         name: parent.name,
+        fulfills: vec![],
         fields: vec![field("heard")],
         ports: parent.ports,
         states: parent.states,
@@ -1902,6 +1908,7 @@ fn first_matching_handler_consumes_the_message() {
     let one = Component {
         kind: "component".into(),
         name: "One".into(),
+        fulfills: vec![],
         fields: vec![Field {
             kind: "field".into(),
             name: "picked".into(),
@@ -3324,4 +3331,410 @@ export scene Main {
         "{}",
         err.message
     );
+}
+
+const PING_CONTRACT: &str = r#"
+export contract Ping {
+  in @Ping { host: string };
+  out @Pong { host: string, rtt: number };
+  out @Unreachable { host: string };
+  out @Done { host: string };
+}
+"#;
+
+fn parse_program(source: &str) -> Program {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static N: AtomicU64 = AtomicU64::new(0);
+    let dir = std::env::temp_dir().join(format!(
+        "kith-contract-{}-{}",
+        std::process::id(),
+        N.fetch_add(1, Ordering::Relaxed)
+    ));
+    std::fs::create_dir_all(&dir).expect("scratch");
+    let path = dir.join("main.kith");
+    std::fs::write(&path, source).expect("write");
+    kith::parse::resolve_program(&path).expect("parse")
+}
+
+fn show_field(world: &World, name: &str) -> String {
+    serde_json::to_string(world.field(world.root_id(), name).unwrap_or(&json!(null))).unwrap()
+}
+
+#[test]
+// req:contracts-001
+fn a_claim_without_a_handler_checks() {
+    let program = parse_program(&format!(
+        r#"
+{PING_CONTRACT}
+export component NetPing fulfills Ping {{
+  start {{}}
+}}
+export scene Main {{
+  NetPing();
+}}
+"#
+    ));
+    World::check(&program).expect("no handler is still a claim");
+    World::start(program).expect("start");
+}
+
+#[test]
+// req:contracts-002
+fn a_reply_must_match_an_outbound_pattern() {
+    let source = format!(
+        r#"
+{PING_CONTRACT}
+export component NetPing fulfills Ping {{
+  start {{
+    on down @Bad {{
+      send up @Nope;
+    }}
+    on down @Good {{
+      send up @Pong {{ host: "example.com", rtt: 1 }};
+    }}
+    on down @Other {{
+      send up @Pong {{ host: "example.com", rtt: 1 }};
+    }}
+  }}
+}}
+export component Box {{
+  field last: any = null;
+  ping: Ping;
+  start {{
+    on down @Bad {{
+      send to ping @Bad;
+    }}
+    on down @Good {{
+      send to ping @Good;
+    }}
+    on down @Other {{
+      send to ping @Other;
+    }}
+    on up m:any {{
+      last -> m;
+    }}
+  }}
+}}
+export scene Main {{
+  Box() {{
+    ping = NetPing();
+  }}
+}}
+"#
+    );
+    let program = parse_program(&source);
+    World::check(&program).expect("claim checks before any reply");
+
+    let mut bad = World::start(parse_program(&source)).unwrap();
+    bad.inject_document(kith::doc::symbol("Bad")).unwrap();
+    let err = bad.run_until_idle().expect_err("Nope is not outbound");
+    assert!(err.message.contains("NetPing"), "{}", err.message);
+    assert!(err.message.contains("Ping"), "{}", err.message);
+
+    let mut good = World::start(parse_program(&source)).unwrap();
+    good.inject_document(kith::doc::symbol("Good")).unwrap();
+    good.run_until_idle().expect("Pong is outbound");
+    let last = show_field(&good, "last");
+    assert!(last.contains("Pong"), "{last}");
+    assert!(last.contains("example.com"), "{last}");
+
+    let mut other = World::start(parse_program(&source)).unwrap();
+    other.inject_document(kith::doc::symbol("Other")).unwrap();
+    other
+        .run_until_idle()
+        .expect("inbound outside the contract is still delivered");
+
+    let mock = format!(
+        r#"
+import "kith:mock" Mock;
+{PING_CONTRACT}
+export component Box {{
+  ping: Ping;
+  start {{
+    on down @Go {{
+      send to ping @Ping {{ host: "example.com" }};
+    }}
+  }}
+}}
+export scene Main {{
+  Box() {{
+    ping = Mock(
+      contract: Ping,
+      expects: [
+        @Ping {{ host: string }} -> [ [@Nope] ]
+      ]
+    );
+  }}
+}}
+"#
+    );
+    World::check(&parse_program(&mock)).expect("Nope projection checks");
+    let mut world = World::start(parse_program(&mock)).unwrap();
+    world.inject_document(kith::doc::symbol("Go")).unwrap();
+    let err = world.run_until_idle().expect_err("Nope fails when sent");
+    assert!(err.message.contains("Mock"), "{}", err.message);
+    assert!(err.message.contains("Ping"), "{}", err.message);
+}
+
+#[test]
+// req:contracts-003 req:contracts-005
+fn a_mock_records_silence_and_answers_record() {
+    let source = format!(
+        r#"
+import "kith:mock" Mock;
+{PING_CONTRACT}
+export component Box {{
+  field log: any = [];
+  field record: any = null;
+  ping: Ping;
+  start {{
+    on down @Send {{
+      send to ping @Ping {{ host: "example.com" }};
+    }}
+    on down @Ask {{
+      send to ping @Record;
+    }}
+    on up @Record {{ messages }} {{
+      record -> messages;
+    }}
+    on up m:any {{
+      log -> [log m];
+    }}
+  }}
+}}
+export scene Main {{
+  Box() {{
+    ping = Mock(contract: Ping, expects: []);
+  }}
+}}
+"#
+    );
+    let mut world = World::start(parse_program(&source)).unwrap();
+    world.inject_document(kith::doc::symbol("Send")).unwrap();
+    world
+        .run_until_idle()
+        .expect("unexpected ping does not fail");
+    assert_eq!(show_field(&world, "log"), "[]");
+
+    world.inject_document(kith::doc::symbol("Ask")).unwrap();
+    world.run_until_idle().unwrap();
+    let record = show_field(&world, "record");
+    assert!(record.contains("Ping"), "{record}");
+    assert!(record.contains("example.com"), "{record}");
+    assert!(!record.contains("Record"), "{record}");
+
+    world.inject_document(kith::doc::symbol("Ask")).unwrap();
+    world.run_until_idle().unwrap();
+    assert_eq!(show_field(&world, "record"), record);
+}
+
+#[test]
+// req:contracts-004
+fn each_message_consumes_one_expectation() {
+    let source = format!(
+        r#"
+import "kith:mock" Mock;
+{PING_CONTRACT}
+export component Box {{
+  field log: any = [];
+  field record: any = null;
+  ping: Ping;
+  start {{
+    on down @Send {{
+      send to ping @Ping {{ host: "example.com" }};
+    }}
+    on down @Ask {{
+      send to ping @Record;
+    }}
+    on up @Record {{ messages }} {{
+      record -> messages;
+    }}
+    on up m:any {{
+      log -> [log m];
+    }}
+  }}
+}}
+export scene Main {{
+  Box() {{
+    ping = Mock(
+      contract: Ping,
+      expects: [
+        @Ping {{ host: string }} -> [],
+        @Ping {{ host: string }} -> [
+          [@Pong, {{ host: host, rtt: 1 }}],
+          [@Done, {{ host: host }}]
+        ],
+        @Ping {{ host: string }} -> [ [@Pong, {{ host: host, rtt: 2 }}] ]
+      ]
+    );
+  }}
+}}
+"#
+    );
+    let mut world = World::start(parse_program(&source)).unwrap();
+    let send = |world: &mut World| {
+        world.inject_document(kith::doc::symbol("Send")).unwrap();
+        world.run_until_idle().unwrap();
+    };
+    send(&mut world);
+    assert_eq!(show_field(&world, "log"), "[]");
+    send(&mut world);
+    let second = show_field(&world, "log");
+    assert!(second.contains("Pong"), "{second}");
+    assert!(second.contains("Done"), "{second}");
+    assert!(
+        second.find("Pong").unwrap() < second.find("Done").unwrap(),
+        "{second}"
+    );
+    assert!(
+        second.contains("\"rtt\":1") || second.contains("\"rtt\":1.0"),
+        "{second}"
+    );
+    send(&mut world);
+    let third = show_field(&world, "log");
+    assert!(
+        third.contains("\"rtt\":2") || third.contains("\"rtt\":2.0"),
+        "{third}"
+    );
+    let before = third.clone();
+    send(&mut world);
+    assert_eq!(show_field(&world, "log"), before);
+    world.inject_document(kith::doc::symbol("Ask")).unwrap();
+    world.run_until_idle().unwrap();
+    let record = show_field(&world, "record");
+    assert_eq!(record.matches("Ping").count(), 4, "{record}");
+
+    let miss = format!(
+        r#"
+import "kith:mock" Mock;
+{PING_CONTRACT}
+export component Box {{
+  field log: any = [];
+  ping: Ping;
+  start {{
+    on down @Miss {{
+      send to ping @Ping {{ host: "example.com" }};
+    }}
+    on down @Hit {{
+      send to ping @Ping {{ host: "nope" }};
+    }}
+    on up m:any {{
+      log -> [log m];
+    }}
+  }}
+}}
+export scene Main {{
+  Box() {{
+    ping = Mock(
+      contract: Ping,
+      expects: [
+        @Ping {{ host: "nope" }} -> [ [@Pong, {{ host: host, rtt: 1 }}] ]
+      ]
+    );
+  }}
+}}
+"#
+    );
+    let mut world = World::start(parse_program(&miss)).unwrap();
+    world.inject_document(kith::doc::symbol("Miss")).unwrap();
+    world.run_until_idle().unwrap();
+    assert_eq!(show_field(&world, "log"), "[]");
+    world.inject_document(kith::doc::symbol("Hit")).unwrap();
+    world.run_until_idle().unwrap();
+    let hit = show_field(&world, "log");
+    assert!(hit.contains("Pong"), "{hit}");
+    assert!(hit.contains("nope"), "{hit}");
+}
+
+#[test]
+// req:contracts-006
+fn a_contract_port_accepts_a_claim() {
+    let net = format!(
+        r#"
+{PING_CONTRACT}
+export component NetPing fulfills Ping {{
+  start {{}}
+}}
+export component Box {{
+  ping: Ping;
+  start {{}}
+}}
+export scene Main {{
+  Box() {{
+    ping = NetPing();
+  }}
+}}
+"#
+    );
+    World::check(&parse_program(&net)).expect("NetPing claims Ping");
+
+    let clock = format!(
+        r#"
+{PING_CONTRACT}
+export component Clock {{
+  start {{}}
+}}
+export component Box {{
+  ping: Ping;
+  start {{}}
+}}
+export scene Main {{
+  Box() {{
+    ping = Clock();
+  }}
+}}
+"#
+    );
+    let err = World::check(&parse_program(&clock)).expect_err("Clock claims nothing");
+    assert!(err.message.contains("Clock"), "{}", err.message);
+    assert!(err.message.contains("Ping"), "{}", err.message);
+
+    let mock = format!(
+        r#"
+import "kith:mock" Mock;
+{PING_CONTRACT}
+export component Box {{
+  ping: Ping;
+  start {{}}
+}}
+export scene Main {{
+  Box() {{
+    ping = Mock(contract: Ping, expects: []);
+  }}
+}}
+"#
+    );
+    World::check(&parse_program(&mock)).expect("Mock claims Ping");
+
+    let missing = mock.replace("contract: Ping, expects: []", "expects: []");
+    let err = World::check(&parse_program(&missing)).expect_err("Mock omits contract");
+    assert!(
+        err.message.contains("Mock requires contract"),
+        "{}",
+        err.message
+    );
+
+    let named = mock.replace("contract: Ping", "contract: Box");
+    let err = World::check(&parse_program(&named)).expect_err("Box is not a contract");
+    assert!(err.message.contains("not a contract"), "{}", err.message);
+
+    let component_port = r#"
+export component NetPing {
+  start {}
+}
+export component Other {
+  start {}
+}
+export component Box {
+  ping: NetPing;
+  start {}
+}
+export scene Main {
+  Box() {
+    ping = Other();
+  }
+}
+"#;
+    let err = World::check(&parse_program(component_port)).expect_err("component port");
+    assert!(err.message.contains("expects NetPing"), "{}", err.message);
 }

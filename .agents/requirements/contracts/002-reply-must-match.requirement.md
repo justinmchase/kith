@@ -11,8 +11,9 @@ spec_ref: .agents/specifications/contracts.spec.md#runtime-verification
 Preconditions:
 
 - `NetPing` claims `Ping`, whose outbound patterns are
-  `@Pong { host: string, rtt: number }` and
-  `@Unreachable { host: string }`.
+  `@Pong { host: string, rtt: number }`,
+  `@Unreachable { host: string }`, and
+  `@Done { host: string }`.
 - A handler in `NetPing` `send up`s `@Nope`.
 
 Expected behavior:
@@ -26,6 +27,4 @@ Expected behavior:
 
 Postconditions:
 
-- Tests for this requirement are not in the tree yet. They belong in
-  `tests/interpreter.rs` (`req:contracts-002`) when the runtime check is
-  implemented.
+- Tests: `tests/interpreter.rs` (`req:contracts-002`).

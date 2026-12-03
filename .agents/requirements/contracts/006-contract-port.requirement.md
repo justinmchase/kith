@@ -30,6 +30,4 @@ Expected behavior:
 
 Postconditions:
 
-- Tests for this requirement are not in the tree yet. They belong in
-  `tests/interpreter.rs` (`req:contracts-006`) when contract ports are
-  implemented.
+- Tests: `tests/interpreter.rs` (`req:contracts-006`).

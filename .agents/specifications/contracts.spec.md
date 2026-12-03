@@ -53,6 +53,7 @@ export contract Ping {
   in @Ping { host: string };
   out @Pong { host: string, rtt: number };
   out @Unreachable { host: string };
+  out @Done { host: string };
 }
 ```
 
@@ -80,7 +81,7 @@ export contract Ping {
 ```kith
 export component NetPing fulfills Ping {
   start {
-    on @Ping { host: host } {
+    on @Ping { host: string } {
       send up @Pong { host: host, rtt: 1 };
     }
   }
@@ -175,12 +176,12 @@ export scene Test {
     ping = Mock(
       contract: Ping,
       expects: [
-        @Ping { host: host } -> [],
-        @Ping { host: host } -> [
+        @Ping { host: string } -> [],
+        @Ping { host: string } -> [
           [@Pong, { host: host, rtt: 1 }],
           [@Done, { host: host }]
         ],
-        @Ping { host: host } -> [ [@Pong, { host: host, rtt: 2 }] ]
+        @Ping { host: string } -> [ [@Pong, { host: host, rtt: 2 }] ]
       ]
     );
   }

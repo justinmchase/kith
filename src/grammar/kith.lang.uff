@@ -29,7 +29,7 @@ rule Import =
 rule ExportName = n:Identifier -> { kind: "export", name: n };
 
 rule ExportList =
-  "export" not "scene" not "component" f:ExportName r:ExportName* ";"
+  "export" not "scene" not "component" not "contract" f:ExportName r:ExportName* ";"
   -> (flat [[f] (flat r)])
 ;
 
@@ -361,18 +361,126 @@ rule State =
   | NamedState
 ;
 
+rule FulfillMore = "," n:Identifier -> n;
+
+rule Fulfills =
+  "fulfills" first:Identifier rest:FulfillMore*
+  -> (flat [[first] (flat rest)])
+;
+
 rule ComponentDeclaration =
-  "component" n:Identifier "{"
+  "component" n:Identifier claim:Fulfills? "{"
     f:Field*
     p:Port*
     s:State+
   "}"
-  -> { kind: "component", name: n, fields: f, ports: p, states: s }
+  -> {
+    kind: "component",
+    name: n,
+    fulfills: (coalesce claim []),
+    fields: f,
+    ports: p,
+    states: s
+  }
+;
+
+rule ContractMember =
+  | ("in" p:OnThen ";" -> { kind: "in", pattern: p })
+  | ("out" p:OnThen ";" -> { kind: "out", pattern: p })
+;
+
+rule ContractDeclaration =
+  "contract" n:Identifier "{" p:ContractMember* "}"
+  -> { kind: "contract", name: n, patterns: p }
+;
+
+# A projection is one expression. Arrays take commas, `@Name` is a symbol,
+# and `{ key: value }` is an object. This is the right-hand side of an
+# expectation, not a handler.
+rule ProjectionNumber =
+  s:string & [\cNd+]
+  -> { kind: "number", value: (int s) }
+;
+
+rule ProjectionReference =
+  n:Identifier
+  -> { kind: "reference", name: n }
+;
+
+rule ProjectionKey =
+  | (
+    n:Identifier ":" v:ProjectionExpr
+    -> { kind: "objectKey", name: n, expression: v }
+  )
+  | (
+    n:Identifier
+    -> { kind: "objectKey", name: n, expression: { kind: "reference", name: n } }
+  )
+;
+
+rule ProjectionKeyMore = "," k:ProjectionKey -> k;
+
+rule ProjectionKeys =
+  first:ProjectionKey rest:ProjectionKeyMore* ","?
+  -> (flat [[first] (flat rest)])
+;
+
+rule ProjectionObject =
+  "{" k:ProjectionKeys? "}"
+  -> { kind: "object", keys: (coalesce k []) }
+;
+
+rule ProjectionElement =
+  e:ProjectionExpr
+  -> { kind: "arrayElement", expression: e }
+;
+
+rule ProjectionElementMore = "," e:ProjectionElement -> e;
+
+rule ProjectionElements =
+  first:ProjectionElement rest:ProjectionElementMore* ","?
+  -> (flat [[first] (flat rest)])
+;
+
+rule ProjectionArray =
+  "[" e:ProjectionElements? "]"
+  -> { kind: "array", expressions: (coalesce e []) }
+;
+
+rule ProjectionExpr =
+  | ProjectionArray
+  | ProjectionObject
+  | SymbolName
+  | ProjectionNumber
+  | ProjectionReference
+;
+
+rule Expectation =
+  p:OnThen "-" ">" e:ProjectionExpr
+  -> { pattern: p, expression: e }
+;
+
+rule ExpectationMore = "," e:Expectation -> e;
+
+rule ExpectationItems =
+  first:Expectation rest:ExpectationMore* ","?
+  -> (flat [[first] (flat rest)])
+;
+
+rule ExpectationList =
+  "[" items:ExpectationItems? "]"
+  -> { kind: "expectations", items: (coalesce items []) }
 ;
 
 rule ConstructArg =
-  n:Identifier ":" e:Expression
-  -> { kind: "arg", name: n, expression: e }
+  | (
+    "expects" ":" e:ExpectationList
+    -> { kind: "arg", name: "expects", expression: e }
+  )
+  | (
+    n:Identifier ":" e:Expression
+    -> { kind: "arg", name: n, expression: e }
+  )
 ;
 
 rule ConstructArgTail =
@@ -436,12 +544,17 @@ rule SceneBody =
 
 rule ExportedScene =
   "export" s:SceneBody
-  -> { exports: [{ kind: "export", name: s.name }], scenes: [s] }
+  -> {
+    exports: [{ kind: "export", name: s.name }],
+    contracts: [],
+    components: [],
+    scenes: [s]
+  }
 ;
 
 rule BareScene =
   s:SceneBody
-  -> { exports: [], scenes: [s] }
+  -> { exports: [], contracts: [], components: [], scenes: [s] }
 ;
 
 rule ScenePart =
@@ -449,23 +562,69 @@ rule ScenePart =
   | BareScene
 ;
 
-func ProgramFrom<i:any e:any c:any s:any> =
+rule ExportedContract =
+  "export" c:ContractDeclaration
+  -> {
+    exports: [{ kind: "export", name: c.name }],
+    contracts: [c],
+    components: [],
+    scenes: []
+  }
+;
+
+rule BareContract =
+  c:ContractDeclaration
+  -> { exports: [], contracts: [c], components: [], scenes: [] }
+;
+
+rule ContractPart =
+  | ExportedContract
+  | BareContract
+;
+
+rule ExportedComponent =
+  "export" c:ComponentDeclaration
+  -> {
+    exports: [{ kind: "export", name: c.name }],
+    contracts: [],
+    components: [c],
+    scenes: []
+  }
+;
+
+rule BareComponent =
+  c:ComponentDeclaration
+  -> { exports: [], contracts: [], components: [c], scenes: [] }
+;
+
+rule ComponentPart =
+  | ExportedComponent
+  | BareComponent
+;
+
+rule Declaration =
+  | ContractPart
+  | ComponentPart
+  | ScenePart
+;
+
+func ProgramFrom<i:any e:any d:any> =
   {
     kind: "program",
     imports: i,
-    exports: (flat [(flat e) (flat (pluck s "exports"))]),
-    components: c,
-    scenes: (flat (pluck s "scenes"))
+    exports: (flat [(flat e) (flat (pluck d "exports"))]),
+    contracts: (flat (pluck d "contracts")),
+    components: (flat (pluck d "components")),
+    scenes: (flat (pluck d "scenes"))
   }
 ;
 
 rule Program =
   i:Import*
   e:ExportList*
-  c:ComponentDeclaration*
-  s:ScenePart*
+  d:Declaration*
   end
-  -> (ProgramFrom i e c s)
+  -> (ProgramFrom i e d)
 ;
 
 [Language { id: "kith", name: "Kith", extensions: [".kith"] }]

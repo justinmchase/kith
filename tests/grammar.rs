@@ -186,7 +186,6 @@ fn import_list_parses_and_relative_files_resolve() {
     assert!(err.message.contains("not exported"));
 }
 
-
 #[test]
 // req:grammar-001 req:components-008 req:components-009 req:components-010 req:components-011 req:dispatch-003 req:runtime-001
 fn carrier_and_summarize_parse() {
@@ -298,9 +297,10 @@ export scene Main {
         .expect("Shipping");
     assert_eq!(shipping.handlers[0].route, ["up"]);
     let scene = &program.scene("Main").expect("Main").root;
-    assert!(scene.children.iter().any(|child| {
-        child.key.as_deref() == Some("ship") && child.component == "MockShip"
-    }));
+    assert!(scene
+        .children
+        .iter()
+        .any(|child| { child.key.as_deref() == Some("ship") && child.component == "MockShip" }));
     World::check(&program).expect("component scene checks");
 }
 
@@ -550,4 +550,57 @@ export scene Main { Box(); }
     )
     .expect_err("print statement is gone");
     assert!(!err.to_string().is_empty());
+}
+
+#[test]
+// req:contracts-001
+fn claiming_a_contract_does_not_require_coverage() {
+    let source = r#"
+export contract Ping {
+  in @Ping { host: string };
+  out @Pong { host: string, rtt: number };
+}
+
+export component NetPing fulfills Ping {
+  start {}
+}
+
+export scene Main {
+  NetPing();
+}
+"#;
+    let program = parse_source(source).expect("parse claim");
+    let ping = program.contract("Ping").expect("Ping contract");
+    assert_eq!(ping.patterns.len(), 2);
+    assert_eq!(ping.patterns[0].kind, "in");
+    assert_eq!(ping.patterns[1].kind, "out");
+    let net = program.component("NetPing").expect("NetPing");
+    assert_eq!(net.fulfills, ["Ping"]);
+    assert!(net.states[0].handlers.is_empty());
+    World::check(&program).expect("claim is not coverage");
+
+    let unknown = parse_source(
+        r#"
+export component NetPing fulfills Missing {
+  start {}
+}
+export scene Main { NetPing(); }
+"#,
+    )
+    .expect("parse unknown claim");
+    let err = World::check(&unknown).expect_err("unknown contract");
+    assert!(err.to_string().contains("Missing"), "{err}");
+
+    let empty = parse_source(
+        r#"
+export contract Ping {}
+export component NetPing fulfills Ping {
+  start {}
+}
+export scene Main { NetPing(); }
+"#,
+    )
+    .expect("parse empty contract");
+    let err = World::check(&empty).expect_err("empty contract");
+    assert!(err.to_string().contains("empty"), "{err}");
 }

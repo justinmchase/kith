@@ -23,6 +23,4 @@ Expected behavior:
 
 Postconditions:
 
-- Tests for this requirement are not in the tree yet. They belong in
-  `tests/grammar.rs` and `tests/interpreter.rs` (`req:contracts-001`) when
-  the claim is implemented.
+- Tests: `tests/grammar.rs` and `tests/interpreter.rs` (`req:contracts-001`).

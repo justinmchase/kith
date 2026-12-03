@@ -9,6 +9,8 @@ pub struct Program {
     #[serde(default)]
     pub exports: Vec<Export>,
     #[serde(default)]
+    pub contracts: Vec<Contract>,
+    #[serde(default)]
     pub components: Vec<Component>,
     #[serde(default)]
     pub scenes: Vec<Scene>,
@@ -38,9 +40,27 @@ pub struct Export {
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct Contract {
+    pub kind: String,
+    pub name: String,
+    #[serde(default)]
+    pub patterns: Vec<ContractPattern>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct ContractPattern {
+    pub kind: String,
+    pub pattern: Json,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct Component {
     pub kind: String,
     pub name: String,
+    /// Contracts this component claims. Empty means it claims none.
+    /// The claim is not proof that its handlers cover those contracts.
+    #[serde(default)]
+    pub fulfills: Vec<String>,
     #[serde(default)]
     pub fields: Vec<Field>,
     #[serde(default)]
@@ -196,6 +216,10 @@ impl Program {
         self.components
             .iter()
             .find(|component| component.name == name)
+    }
+
+    pub fn contract(&self, name: &str) -> Option<&Contract> {
+        self.contracts.iter().find(|contract| contract.name == name)
     }
 
     pub fn kind(&self, name: &str) -> Option<Kind<'_>> {
