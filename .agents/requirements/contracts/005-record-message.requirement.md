@@ -10,14 +10,14 @@ spec_ref: .agents/specifications/contracts.spec.md#the-mock
 
 Preconditions:
 
-- A mock has accepted `@Ping { host: "example.com" }` and has not replied,
+- A mock has accepted `@Ping "example.com"` and has not replied,
   or has replied from an expectation.
 - The parent `send to`s the mock `@Record`.
 
 Expected behavior:
 
 - The mock MUST `send up`
-  `@Record { messages: [ @Ping { host: "example.com" } ] }` when that was
+  `@Record { messages: [ @Ping "example.com" ] }` when that was
   the only accepted message.
 - `@Record` MUST NOT be appended to the record.
 - The reply MUST NOT fail the contract check for `Ping`.

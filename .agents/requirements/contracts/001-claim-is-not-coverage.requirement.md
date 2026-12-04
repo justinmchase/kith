@@ -10,8 +10,8 @@ spec_ref: .agents/specifications/contracts.spec.md#claiming-a-contract
 
 Preconditions:
 
-- A module exports `contract Ping` with inbound `@Ping { host: string }`
-  and outbound `@Pong { host: string, rtt: number }`.
+- A module exports `contract Ping` with inbound `@Ping host: string`
+  and outbound `@Pong host: string rtt: number`.
 - `component NetPing fulfills Ping` has a start state and no handler for
   `@Ping`.
 

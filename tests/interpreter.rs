@@ -3335,10 +3335,10 @@ export scene Main {
 
 const PING_CONTRACT: &str = r#"
 export contract Ping {
-  in @Ping { host: string };
-  out @Pong { host: string, rtt: number };
-  out @Unreachable { host: string };
-  out @Done { host: string };
+  in @Ping host: string;
+  out @Pong host: string rtt: number;
+  out @Unreachable host: string;
+  out @Done host: string;
 }
 "#;
 
@@ -3390,10 +3390,10 @@ export component NetPing fulfills Ping {{
       send up @Nope;
     }}
     on down @Good {{
-      send up @Pong {{ host: "example.com", rtt: 1 }};
+      send up @Pong "example.com" 1;
     }}
     on down @Other {{
-      send up @Pong {{ host: "example.com", rtt: 1 }};
+      send up @Pong "example.com" 1;
     }}
   }}
 }}
@@ -3452,7 +3452,7 @@ export component Box {{
   ping: Ping;
   start {{
     on down @Go {{
-      send to ping @Ping {{ host: "example.com" }};
+      send to ping @Ping "example.com";
     }}
   }}
 }}
@@ -3461,7 +3461,7 @@ export scene Main {{
     ping = Mock(
       contract: Ping,
       expects: [
-        @Ping {{ host: string }} -> [ [@Nope] ]
+        @Ping host: string -> [ [@Nope] ]
       ]
     );
   }}
@@ -3489,7 +3489,7 @@ export component Box {{
   ping: Ping;
   start {{
     on down @Send {{
-      send to ping @Ping {{ host: "example.com" }};
+      send to ping @Ping "example.com";
     }}
     on down @Ask {{
       send to ping @Record;
@@ -3541,7 +3541,7 @@ export component Box {{
   ping: Ping;
   start {{
     on down @Send {{
-      send to ping @Ping {{ host: "example.com" }};
+      send to ping @Ping "example.com";
     }}
     on down @Ask {{
       send to ping @Record;
@@ -3559,12 +3559,12 @@ export scene Main {{
     ping = Mock(
       contract: Ping,
       expects: [
-        @Ping {{ host: string }} -> [],
-        @Ping {{ host: string }} -> [
-          [@Pong, {{ host: host, rtt: 1 }}],
-          [@Done, {{ host: host }}]
+        @Ping host: string -> [],
+        @Ping host: string -> [
+          [@Pong, host, 1],
+          [@Done, host]
         ],
-        @Ping {{ host: string }} -> [ [@Pong, {{ host: host, rtt: 2 }}] ]
+        @Ping host: string -> [ [@Pong, host, 2] ]
       ]
     );
   }}
@@ -3587,13 +3587,13 @@ export scene Main {{
         "{second}"
     );
     assert!(
-        second.contains("\"rtt\":1") || second.contains("\"rtt\":1.0"),
+        second.contains("\"example.com\",1") || second.contains("\"example.com\",1.0"),
         "{second}"
     );
     send(&mut world);
     let third = show_field(&world, "log");
     assert!(
-        third.contains("\"rtt\":2") || third.contains("\"rtt\":2.0"),
+        third.contains("\"example.com\",2") || third.contains("\"example.com\",2.0"),
         "{third}"
     );
     let before = third.clone();
@@ -3613,10 +3613,10 @@ export component Box {{
   ping: Ping;
   start {{
     on down @Miss {{
-      send to ping @Ping {{ host: "example.com" }};
+      send to ping @Ping "example.com";
     }}
     on down @Hit {{
-      send to ping @Ping {{ host: "nope" }};
+      send to ping @Ping "nope";
     }}
     on up m:any {{
       log -> [log m];
@@ -3628,7 +3628,7 @@ export scene Main {{
     ping = Mock(
       contract: Ping,
       expects: [
-        @Ping {{ host: "nope" }} -> [ [@Pong, {{ host: host, rtt: 1 }}] ]
+        @Ping host: "nope" -> [ [@Pong, host, 1] ]
       ]
     );
   }}

@@ -557,8 +557,8 @@ export scene Main { Box(); }
 fn claiming_a_contract_does_not_require_coverage() {
     let source = r#"
 export contract Ping {
-  in @Ping { host: string };
-  out @Pong { host: string, rtt: number };
+  in @Ping host: string;
+  out @Pong host: string rtt: number;
 }
 
 export component NetPing fulfills Ping {
@@ -574,6 +574,19 @@ export scene Main {
     assert_eq!(ping.patterns.len(), 2);
     assert_eq!(ping.patterns[0].kind, "in");
     assert_eq!(ping.patterns[1].kind, "out");
+    let inbound = ping.patterns[0].pattern["patterns"]
+        .as_array()
+        .expect("ping is a sequence");
+    assert_eq!(inbound[0]["name"], "Ping");
+    assert_eq!(inbound[1]["kind"], "variable");
+    assert_eq!(inbound[1]["name"], "host");
+    let outbound = ping.patterns[1].pattern["patterns"]
+        .as_array()
+        .expect("pong is a sequence");
+    assert_eq!(outbound.len(), 3);
+    assert_eq!(outbound[0]["name"], "Pong");
+    assert_eq!(outbound[1]["name"], "host");
+    assert_eq!(outbound[2]["name"], "rtt");
     let net = program.component("NetPing").expect("NetPing");
     assert_eq!(net.fulfills, ["Ping"]);
     assert!(net.states[0].handlers.is_empty());

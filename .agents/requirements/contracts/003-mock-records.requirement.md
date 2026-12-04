@@ -11,7 +11,7 @@ spec_ref: .agents/specifications/contracts.spec.md#the-mock
 Preconditions:
 
 - `Mock` is constructed with `contract: Ping` and `expects` empty.
-- A parent `send to`s that mock `@Ping { host: "example.com" }`.
+- A parent `send to`s that mock `@Ping "example.com"`.
 
 Expected behavior:
 

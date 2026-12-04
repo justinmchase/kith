@@ -50,10 +50,10 @@ capitals.
 
 ```kith
 export contract Ping {
-  in @Ping { host: string };
-  out @Pong { host: string, rtt: number };
-  out @Unreachable { host: string };
-  out @Done { host: string };
+  in @Ping host: string;
+  out @Pong host: string rtt: number;
+  out @Unreachable host: string;
+  out @Done host: string;
 }
 ```
 
@@ -81,8 +81,8 @@ export contract Ping {
 ```kith
 export component NetPing fulfills Ping {
   start {
-    on @Ping { host: string } {
-      send up @Pong { host: host, rtt: 1 };
+    on @Ping host: string {
+      send up @Pong host 1;
     }
   }
 }
@@ -162,11 +162,11 @@ Parentheses stay field setters.
   value is patterns rather than a general expression. No other field grows
   that exception, and `on`, `else`, and `reply` MUST NOT appear inside the
   parentheses.
-- A projection MUST be an expression. `@Pong { host: host, rtt: 1 }` is two
-  message values beside each other, which `send up` accepts and a pattern
+- A projection MUST be an expression. `@Pong host 1` is three message
+  values beside each other, which `send up` accepts and a pattern
   projection does not. The expression for that one message is the array
-  `[@Pong, { host: host, rtt: 1 }]`. A Then pattern matches that array.
-  The projection of a step is an array of those messages.
+  `[@Pong, host, 1]`. A Then pattern matches that array. The projection of
+  a step is an array of those messages.
 
 ```kith
 import "kith:mock" Mock;
@@ -176,12 +176,12 @@ export scene Test {
     ping = Mock(
       contract: Ping,
       expects: [
-        @Ping { host: string } -> [],
-        @Ping { host: string } -> [
-          [@Pong, { host: host, rtt: 1 }],
-          [@Done, { host: host }]
+        @Ping host: string -> [],
+        @Ping host: string -> [
+          [@Pong, host, 1],
+          [@Done, host]
         ],
-        @Ping { host: string } -> [ [@Pong, { host: host, rtt: 2 }] ]
+        @Ping host: string -> [ [@Pong, host, 2] ]
       ]
     );
   }
@@ -216,7 +216,7 @@ third sends `@Pong` with `rtt` 2.
   There is no assertion statement. The record is the mock's state.
 
 ```kith
-on up @Record { messages: [ @Ping { host: "example.com" } ] } {
+on up @Record { messages: [ @Ping "example.com" ] } {
   complete;
 }
 ```
