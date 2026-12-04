@@ -552,68 +552,188 @@ export scene Main { Box(); }
     assert!(!err.to_string().is_empty());
 }
 
-#[test]
-// req:contracts-001
-fn claiming_a_contract_does_not_require_coverage() {
-    let source = r#"
+const PING_CONTRACT: &str = r#"
 export contract Ping {
-  in @Ping host: string;
-  out @Pong host: string rtt: number;
-}
+  start Idle {
+    in @Ping host: string -> Working;
+  }
 
-export component NetPing fulfills Ping {
-  start {}
-}
+  state Working {
+    out @Pong host: string rtt: number -> Reported;
+    out @Unreachable host: string -> Idle;
+  }
 
-export scene Main {
-  NetPing();
+  state Reported {
+    out @Done host: string -> Idle;
+  }
 }
 "#;
-    let program = parse_source(source).expect("parse claim");
+
+const NET_PING: &str = r#"
+export component NetPing fulfills Ping {
+  start Idle {
+    on down @Ping host:string {
+      send self @Probe host;
+      goto Working;
+    }
+  }
+
+  state Working {
+    on self @Probe "down" {
+      send up @Unreachable "down";
+      goto Idle;
+    }
+    on self @Probe host:string {
+      send up @Pong host 1;
+      send self @Finish host;
+      goto Reported;
+    }
+  }
+
+  state Reported {
+    on self @Finish host:string {
+      send up @Done host;
+      goto Idle;
+    }
+  }
+}
+
+export scene Main { NetPing(); }
+"#;
+
+fn check_message(source: &str) -> String {
+    let program = parse_source(source).expect("parse");
+    World::check(&program)
+        .expect_err("check should fail")
+        .to_string()
+}
+
+#[test]
+// req:contracts-008
+fn a_contract_parses_as_a_machine() {
+    let program = parse_source(&format!("{PING_CONTRACT}{NET_PING}")).expect("parse contract");
     let ping = program.contract("Ping").expect("Ping contract");
-    assert_eq!(ping.patterns.len(), 2);
-    assert_eq!(ping.patterns[0].kind, "in");
-    assert_eq!(ping.patterns[1].kind, "out");
-    let inbound = ping.patterns[0].pattern["patterns"]
+    assert_eq!(ping.phases.len(), 3);
+    let idle = ping.start_phase().expect("one start phase");
+    assert_eq!(idle.name, "Idle");
+    assert_eq!(idle.transitions.len(), 1);
+    let accept = &idle.transitions[0];
+    assert_eq!(accept.kind, "in");
+    assert_eq!(accept.target, "Working");
+    let inbound = accept.pattern["patterns"]
         .as_array()
         .expect("ping is a sequence");
     assert_eq!(inbound[0]["name"], "Ping");
     assert_eq!(inbound[1]["kind"], "variable");
     assert_eq!(inbound[1]["name"], "host");
-    let outbound = ping.patterns[1].pattern["patterns"]
+
+    let working = ping.phase("Working").expect("Working");
+    assert!(!working.start);
+    assert_eq!(working.transitions.len(), 2);
+    assert!(working.transitions.iter().all(|t| t.kind == "out"));
+    assert_eq!(working.transitions[0].target, "Reported");
+    assert_eq!(working.transitions[1].target, "Idle");
+    let pong = working.transitions[0].pattern["patterns"]
         .as_array()
         .expect("pong is a sequence");
-    assert_eq!(outbound.len(), 3);
-    assert_eq!(outbound[0]["name"], "Pong");
-    assert_eq!(outbound[1]["name"], "host");
-    assert_eq!(outbound[2]["name"], "rtt");
+    assert_eq!(pong.len(), 3);
+    assert_eq!(pong[0]["name"], "Pong");
+    assert_eq!(pong[1]["name"], "host");
+    assert_eq!(pong[2]["name"], "rtt");
+
+    World::check(&program).expect("a well-formed contract checks");
+
+    parse_source("export contract Ping { state Working { in @Ping -> Working; } }")
+        .expect_err("a contract declares a start");
+}
+
+#[test]
+// req:contracts-008
+fn a_malformed_contract_fails_check() {
+    let box_scene = "export component Box { start {} }\nexport scene Main { Box(); }";
+
+    let empty = check_message(&format!(
+        "export contract Ping {{ start Idle {{}} }}\n{box_scene}"
+    ));
+    assert!(empty.contains("empty"), "{empty}");
+
+    let unknown = check_message(&format!(
+        "export contract Ping {{ start Idle {{ in @Ping -> Missing; }} }}\n{box_scene}"
+    ));
+    assert!(unknown.contains("Ping"), "{unknown}");
+    assert!(unknown.contains("Missing"), "{unknown}");
+
+    let twice = check_message(&format!(
+        "export contract Ping {{ start Idle {{ in @Ping -> Idle; }} state Idle {{ in @Ping -> Idle; }} }}\n{box_scene}"
+    ));
+    assert!(twice.contains("Idle twice"), "{twice}");
+}
+
+#[test]
+// req:contracts-001
+fn a_claimant_implements_the_contract_states() {
+    let source = format!("{PING_CONTRACT}{NET_PING}");
+    let program = parse_source(&source).expect("parse claim");
     let net = program.component("NetPing").expect("NetPing");
     assert_eq!(net.fulfills, ["Ping"]);
-    assert!(net.states[0].handlers.is_empty());
-    World::check(&program).expect("claim is not coverage");
+    World::check(&program).expect("NetPing implements Ping");
 
-    let unknown = parse_source(
-        r#"
-export component NetPing fulfills Missing {
-  start {}
-}
-export scene Main { NetPing(); }
-"#,
-    )
-    .expect("parse unknown claim");
-    let err = World::check(&unknown).expect_err("unknown contract");
-    assert!(err.to_string().contains("Missing"), "{err}");
+    let no_working = check_message(&format!(
+        r#"{PING_CONTRACT}
+export component NetPing fulfills Ping {{
+  start Idle {{
+    on down @Ping host:string {{
+      goto Reported;
+    }}
+  }}
+  state Reported {{
+    on self @Finish host:string {{
+      send up @Done host;
+      goto Idle;
+    }}
+  }}
+}}
+export scene Main {{ NetPing(); }}
+"#
+    ));
+    assert!(no_working.contains("NetPing"), "{no_working}");
+    assert!(no_working.contains("Working"), "{no_working}");
+    assert!(no_working.contains("Ping"), "{no_working}");
 
-    let empty = parse_source(
-        r#"
-export contract Ping {}
-export component NetPing fulfills Ping {
-  start {}
-}
-export scene Main { NetPing(); }
-"#,
-    )
-    .expect("parse empty contract");
-    let err = World::check(&empty).expect_err("empty contract");
-    assert!(err.to_string().contains("empty"), "{err}");
+    let extra = check_message(&format!(
+        "{PING_CONTRACT}{}",
+        NET_PING.replace("state Reported {", "state Extra {}\n  state Reported {")
+    ));
+    assert!(extra.contains("Extra"), "{extra}");
+
+    let wrong_start = check_message(&format!(
+        "{PING_CONTRACT}{}",
+        NET_PING.replace("start Idle {", "start Other {")
+    ));
+    assert!(wrong_start.contains("must start in Idle"), "{wrong_start}");
+
+    let never_moves = check_message(&format!(
+        "{PING_CONTRACT}{}",
+        NET_PING.replace("goto Working;", "")
+    ));
+    assert!(never_moves.contains("NetPing"), "{never_moves}");
+    assert!(never_moves.contains("Idle"), "{never_moves}");
+    assert!(never_moves.contains("Working"), "{never_moves}");
+    assert!(never_moves.contains("Ping"), "{never_moves}");
+
+    let unknown = check_message(&NET_PING.replace("fulfills Ping", "fulfills Missing"));
+    assert!(unknown.contains("Missing"), "{unknown}");
+
+    let mut two = parse_source(&format!(
+        "{PING_CONTRACT}{NET_PING}\nexport contract Other {{ start Idle {{ in @Other -> Idle; }} }}"
+    ))
+    .expect("parse two contracts");
+    two.components[0].fulfills.push("Other".into());
+    let err = World::check(&two)
+        .expect_err("one claim at most")
+        .to_string();
+    assert!(err.contains("more than one"), "{err}");
+
+    parse_source(&NET_PING.replace("fulfills Ping", "fulfills Ping, Other"))
+        .expect_err("source has no list of claims");
 }

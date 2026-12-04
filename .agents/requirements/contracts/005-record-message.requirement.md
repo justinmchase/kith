@@ -20,7 +20,7 @@ Expected behavior:
   `@Record { messages: [ @Ping "example.com" ] }` when that was
   the only accepted message.
 - `@Record` MUST NOT be appended to the record.
-- The reply MUST NOT fail the contract check for `Ping`.
+- The reply MUST NOT fail, because a mock does not enforce `Ping`.
 
 Postconditions:
 

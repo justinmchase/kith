@@ -361,11 +361,9 @@ rule State =
   | NamedState
 ;
 
-rule FulfillMore = "," n:Identifier -> n;
-
 rule Fulfills =
-  "fulfills" first:Identifier rest:FulfillMore*
-  -> (flat [[first] (flat rest)])
+  "fulfills" n:Identifier
+  -> [n]
 ;
 
 rule ComponentDeclaration =
@@ -384,14 +382,24 @@ rule ComponentDeclaration =
   }
 ;
 
-rule ContractMember =
-  | ("in" p:OnThen ";" -> { kind: "in", pattern: p })
-  | ("out" p:OnThen ";" -> { kind: "out", pattern: p })
+rule ContractTransition =
+  | ("in" p:OnThen "-" ">" t:Identifier ";" -> { kind: "in", pattern: p, target: t })
+  | ("out" p:OnThen "-" ">" t:Identifier ";" -> { kind: "out", pattern: p, target: t })
+;
+
+rule ContractStart =
+  "start" n:Identifier "{" t:ContractTransition* "}"
+  -> { kind: "phase", name: n, start: true, transitions: t }
+;
+
+rule ContractState =
+  "state" n:Identifier "{" t:ContractTransition* "}"
+  -> { kind: "phase", name: n, start: false, transitions: t }
 ;
 
 rule ContractDeclaration =
-  "contract" n:Identifier "{" p:ContractMember* "}"
-  -> { kind: "contract", name: n, patterns: p }
+  "contract" n:Identifier "{" s:ContractStart p:ContractState* "}"
+  -> { kind: "contract", name: n, phases: (flat [[s] p]) }
 ;
 
 # A projection is one expression. Arrays take commas, `@Name` is a symbol,

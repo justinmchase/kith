@@ -11,7 +11,8 @@ spec_ref: .agents/specifications/contracts.spec.md#ports; .agents/specifications
 Preconditions:
 
 - A parent declares `ping: Ping`.
-- `NetPing` claims `Ping`. `Clock` claims no contract.
+- `NetPing` claims `Ping` and implements its states. `Clock` claims no
+  contract.
 - One scene fills `ping = NetPing()`. Another fills `ping = Clock()`.
   A third fills `ping = Mock(contract: Ping, expects: [])`.
 
@@ -22,8 +23,8 @@ Expected behavior:
 - `Mock(contract: Ping, expects: [])` claims `Ping` only. A construction
   that names two contracts, or omits `contract`, MUST fail check. Two
   contracts are two mocks.
-- Check MUST NOT require `NetPing` or the mock's expectations to cover
-  `Ping`.
+- Check MUST NOT require the mock to have states or its expectations to
+  cover `Ping`.
 - A port whose kind is the component `NetPing`, filled with a different
   component, MUST still fail check as
   [scenes](../scenes/003-port-kind.requirement.md) requires.

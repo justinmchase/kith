@@ -1,4 +1,4 @@
-use crate::ast::{Component, ConstructArg, Field, Instance, Program, Statement};
+use crate::ast::{Component, ConstructArg, Contract, Field, Instance, Program, Statement};
 use crate::builtin::{self, Driver};
 use crate::dispatch::{ActorId, Dispatcher, Message};
 use crate::doc::{self, Doc};
@@ -60,6 +60,9 @@ struct InstanceState {
     /// Contracts this instance claims. A mock's claim is the contract it was
     /// constructed with. Empty means this chapter does not check its replies.
     claims: Vec<String>,
+    /// The claimed contract's phase while a turn runs. Between turns the
+    /// machine state is the phase, so this is only set during a turn.
+    phase: Option<String>,
     parent: Option<ActorId>,
     children: Vec<ChildRef>,
     fields: HashMap<String, Doc>,
@@ -953,6 +956,7 @@ impl World {
             InstanceState {
                 kind: kind.to_string(),
                 claims,
+                phase: None,
                 parent,
                 children: Vec::new(),
                 fields,
@@ -1110,7 +1114,12 @@ impl World {
                     bindings.entry(name.clone()).or_insert(value.clone());
                 }
                 bind_world(&mut bindings);
-                return self.run_statements(id, &handler.body, &bindings);
+                self.begin_contract_turn(id, &component, message, route)?;
+                let result = self.run_statements(id, &handler.body, &bindings);
+                if let Some(instance) = self.instances.get_mut(&id) {
+                    instance.phase = None;
+                }
+                return result;
             }
         }
         unmatched(route, &kind_name, self.instances[&id].parent, message)
@@ -1241,6 +1250,10 @@ impl World {
             .component(&kind_name)
             .ok_or_else(|| Error::new("unknown kind"))?
             .clone();
+        if let Err(err) = self.check_contract_turn_end(id, &component, &state_name) {
+            self.restore_machine(id, snap);
+            return Err(err);
+        }
         let leaving = fields_in_scope(&component, &from, &current);
         let proposed = match self.propose_scope(&component, &from, &state_name, &current) {
             Ok(fields) => fields,
@@ -1888,9 +1901,6 @@ impl World {
                 }
             }
         };
-        for reply in &replies {
-            self.check_authored_reply(id, reply)?;
-        }
         let Some(parent) = parent else {
             return Ok(vec![]);
         };
@@ -1930,24 +1940,81 @@ impl World {
         Ok((script, replies))
     }
 
-    fn check_authored_reply(&self, from: ActorId, message: &Doc) -> Result<(), Error> {
+    /// A claimant's turn starts in the phase its machine is in. A message from
+    /// the parent that matches an `in` of that phase has already moved the
+    /// protocol, so the handler's `send up` is checked from the next phase.
+    fn begin_contract_turn(
+        &mut self,
+        id: ActorId,
+        component: &Component,
+        message: &Doc,
+        route: Route,
+    ) -> Result<(), Error> {
+        let Some(name) = component.fulfills.first() else {
+            return Ok(());
+        };
+        let Some(contract) = self.program.contract(name) else {
+            return Ok(());
+        };
+        let mut phase = self.instances[&id].state.clone();
+        if matches!(route, Route::Down | Route::Offer) {
+            if let Some(next) = next_phase(&self.program, contract, &phase, "in", message)? {
+                phase = next;
+            }
+        }
+        self.instances.get_mut(&id).expect("actor").phase = Some(phase);
+        Ok(())
+    }
+
+    fn check_contract_turn_end(
+        &self,
+        id: ActorId,
+        component: &Component,
+        state: &str,
+    ) -> Result<(), Error> {
+        let instance = &self.instances[&id];
+        let Some(phase) = &instance.phase else {
+            return Ok(());
+        };
+        if instance.completed || phase == state {
+            return Ok(());
+        }
+        let contract = component.fulfills.first().cloned().unwrap_or_default();
+        Err(Error::new(format!(
+            "{} ended in {state} but {contract} is in {phase}",
+            component.name
+        )))
+    }
+
+    /// Replies from a claimant are checked against the claimed contract's
+    /// current phase. A mock is a host driver: it records what it was sent and
+    /// does not enforce the contract.
+    fn check_authored_reply(&mut self, from: ActorId, message: &Doc) -> Result<(), Error> {
         let Some(instance) = self.instances.get(&from) else {
             return Ok(());
         };
-        if instance.claims.is_empty() {
+        if instance.driver.is_some() {
             return Ok(());
         }
-        if instance.kind == "Mock" && record_reply(message) {
+        let Some(phase) = instance.phase.clone() else {
             return Ok(());
-        }
-        if matches_outbound(&self.program, &instance.claims, message)? {
+        };
+        let kind = instance.kind.clone();
+        let Some(name) = instance.claims.first().cloned() else {
             return Ok(());
+        };
+        let Some(contract) = self.program.contract(&name) else {
+            return Ok(());
+        };
+        match next_phase(&self.program, contract, &phase, "out", message)? {
+            Some(next) => {
+                self.instances.get_mut(&from).expect("actor").phase = Some(next);
+                Ok(())
+            }
+            None => Err(Error::new(format!(
+                "{kind} reply did not match {name} in {phase}"
+            ))),
         }
-        Err(Error::new(format!(
-            "{} reply did not match {}",
-            instance.kind,
-            instance.claims.join(", ")
-        )))
     }
 
     fn projection_messages(
@@ -2759,24 +2826,123 @@ fn check_contracts(program: &Program) -> Result<(), Error> {
                 contract.name
             )));
         }
-        if contract.patterns.is_empty() {
-            return Err(Error::new(format!("contract {} is empty", contract.name)));
+        check_contract_phases(contract)?;
+    }
+    for component in &program.components {
+        if component.fulfills.len() > 1 {
+            return Err(Error::new(format!(
+                "{} claims more than one contract",
+                component.name
+            )));
         }
-        for pattern in &contract.patterns {
-            if pattern.kind != "in" && pattern.kind != "out" {
+        for name in &component.fulfills {
+            let Some(contract) = program.contract(name) else {
+                return Err(Error::new(format!(
+                    "{} fulfills unknown contract {name}",
+                    component.name
+                )));
+            };
+            check_claim_states(component, contract)?;
+        }
+    }
+    Ok(())
+}
+
+fn check_contract_phases(contract: &Contract) -> Result<(), Error> {
+    if contract.start_phase().is_none() {
+        return Err(Error::new(format!(
+            "contract {} must declare exactly one start",
+            contract.name
+        )));
+    }
+    let mut phases = HashSet::new();
+    let mut transitions = 0;
+    for phase in &contract.phases {
+        if !phases.insert(phase.name.as_str()) {
+            return Err(Error::new(format!(
+                "contract {} declares {} twice",
+                contract.name, phase.name
+            )));
+        }
+        for transition in &phase.transitions {
+            if transition.kind != "in" && transition.kind != "out" {
                 return Err(Error::new(format!(
                     "contract {} has an unknown pattern",
                     contract.name
                 )));
             }
+            transitions += 1;
         }
     }
-    for component in &program.components {
-        for name in &component.fulfills {
-            if program.contract(name).is_none() {
+    if transitions == 0 {
+        return Err(Error::new(format!("contract {} is empty", contract.name)));
+    }
+    for phase in &contract.phases {
+        for transition in &phase.transitions {
+            if contract.phase(&transition.target).is_none() {
                 return Err(Error::new(format!(
-                    "{} fulfills unknown contract {name}",
-                    component.name
+                    "contract {} moves {} to unknown state {}",
+                    contract.name, phase.name, transition.target
+                )));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// A claimant implements the contract's machine: a state for each phase, the
+/// same start, and a `goto` for each move between phases. Whether the
+/// handlers send the right messages is the runtime's check.
+fn check_claim_states(component: &Component, contract: &Contract) -> Result<(), Error> {
+    let start = component.start_state().map(|state| state.name.as_str());
+    let expected = contract.start_phase().map(|phase| phase.name.as_str());
+    if start != expected {
+        return Err(Error::new(format!(
+            "{} must start in {} to fulfill {}",
+            component.name,
+            expected.unwrap_or_default(),
+            contract.name
+        )));
+    }
+    for phase in &contract.phases {
+        if !component
+            .states
+            .iter()
+            .any(|state| state.name == phase.name)
+        {
+            return Err(Error::new(format!(
+                "{} does not implement state {} of {}",
+                component.name, phase.name, contract.name
+            )));
+        }
+    }
+    for state in &component.states {
+        if contract.phase(&state.name).is_none() {
+            return Err(Error::new(format!(
+                "{} has state {} that {} does not declare",
+                component.name, state.name, contract.name
+            )));
+        }
+    }
+    for phase in &contract.phases {
+        let state = component
+            .states
+            .iter()
+            .find(|state| state.name == phase.name)
+            .expect("state checked above");
+        for transition in &phase.transitions {
+            if transition.target == phase.name {
+                continue;
+            }
+            let moves = state.handlers.iter().any(|handler| {
+                handler.body.iter().any(|statement| {
+                    matches!(statement, Statement::Goto { state } if *state == transition.target)
+                })
+            });
+            if !moves {
+                return Err(Error::new(format!(
+                    "{} never moves from {} to {} as {} requires",
+                    component.name, phase.name, transition.target, contract.name
                 )));
             }
         }
@@ -2896,35 +3062,27 @@ fn accept_port_fill(
     Ok(())
 }
 
-fn record_reply(message: &Doc) -> bool {
-    if doc::as_symbol(message).as_deref() == Some("Record") {
-        return true;
-    }
-    let Some(items) = doc::items(message) else {
-        return false;
+/// The first transition of `kind` in `phase` whose pattern matches
+/// `message`, as the phase it moves to.
+fn next_phase(
+    program: &Program,
+    contract: &Contract,
+    phase: &str,
+    kind: &str,
+    message: &Doc,
+) -> Result<Option<String>, Error> {
+    let Some(phase) = contract.phase(phase) else {
+        return Ok(None);
     };
-    items
-        .first()
-        .and_then(|item| doc::as_symbol(item))
-        .as_deref()
-        == Some("Record")
-}
-
-fn matches_outbound(program: &Program, claims: &[String], message: &Doc) -> Result<bool, Error> {
-    for name in claims {
-        let Some(contract) = program.contract(name) else {
+    for transition in &phase.transitions {
+        if transition.kind != kind {
             continue;
-        };
-        for pattern in &contract.patterns {
-            if pattern.kind != "out" {
-                continue;
-            }
-            if match_program(&pattern.pattern, message, &program.rules)?.is_some() {
-                return Ok(true);
-            }
+        }
+        if match_program(&transition.pattern, message, &program.rules)?.is_some() {
+            return Ok(Some(transition.target.clone()));
         }
     }
-    Ok(false)
+    Ok(None)
 }
 
 fn check_ports(program: &Program, ports: &[crate::ast::Port]) -> Result<(), Error> {
@@ -3436,6 +3594,7 @@ fn restore_instance(entry: &Doc) -> Result<InstanceState, Error> {
     Ok(InstanceState {
         kind,
         claims: Vec::new(),
+        phase: None,
         parent,
         children,
         fields,

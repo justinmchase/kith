@@ -14,16 +14,17 @@ capitals.
 
 ## Definitions
 
-- **Contract**: a named message protocol. It lists the inbound messages a
-  participant accepts and the outbound messages it may send. It has no state
-  machine, no fields, and no ports.
-- **Inbound pattern**: a Uffda pattern. A message that matches it is one of
-  the contract's inbound messages.
-- **Outbound pattern**: a Uffda pattern. A message that matches it is one of
-  the contract's outbound messages.
-- **Fulfillment claim**: the contracts a component declaration names. Zero is
-  a valid claim. The claim is not proof that the component's handlers cover
-  those contracts.
+- **Contract**: a named message protocol written as a small state machine.
+  It has phases. In each phase it lists the inbound messages a participant
+  accepts and the outbound messages it may send, and the phase each one moves
+  to. It has no fields and no ports.
+- **Phase**: a named state of a contract. One phase is the start.
+- **Transition**: one line of a phase. `in` names a message the participant
+  accepts. `out` names a message it may `send up`. Each is a Uffda pattern
+  and a target phase.
+- **Fulfillment claim**: the one contract a component declaration names.
+  Zero is a valid claim. A component that claims a contract implements its
+  machine.
 - **Expectation**: one step in a mock's script. It is a Uffda pattern whose
   projection is an array of replies. Each reply is one message, written as
   an array a Then pattern matches. An empty projection sends nothing. Names
@@ -34,91 +35,138 @@ capitals.
 
 ## Axioms
 
-- A contract is not a component. A component that claims a contract does not
-  become a kind of that contract, and it does not inherit a machine.
+- A contract is not a component, and a component that claims one does not
+  inherit anything from it. It implements the contract's states by writing
+  states of the same names.
+- A claimant's machine state is the contract's phase. Between turns they are
+  the same name.
 - Matching a message against a contract uses Uffda's matcher. A contract does
   not add a second one.
 - Naming a contract in a claim does not add a handler.
 - A reply is a `send up`. Any other send is not a contract reply.
+- Verification belongs to the kind of component. A declared component
+  enforces its contract. `Mock` records and does not.
 
 ## Constraints
 
 ### Declaring a contract
 
-- A contract MUST be declared with `contract` and a name, and MUST list its
-  inbound and outbound patterns:
+- A contract MUST be declared with `contract` and a name, one `start` phase,
+  and any number of `state` phases. Each phase lists its transitions.
 
 ```kith
 export contract Ping {
-  in @Ping host: string;
-  out @Pong host: string rtt: number;
-  out @Unreachable host: string;
-  out @Done host: string;
+  start Idle {
+    in @Ping host: string -> Working;
+  }
+
+  state Working {
+    out @Pong host: string rtt: number -> Reported;
+    out @Unreachable host: string -> Idle;
+  }
+
+  state Reported {
+    out @Done host: string -> Idle;
+  }
 }
 ```
 
-- `in` introduces an inbound pattern. `out` introduces an outbound pattern.
-  A contract MAY list more than one of either.
-- A contract MUST have at least one pattern. An empty contract MUST fail
-  check.
-- A contract MUST NOT declare a field, a port, a state, or a state name.
-- A parent MUST NOT read a child's machine state, fields, or mailbox. The
-  parent acts by sending messages and learns by the messages that come
-  back, as [components](./components.spec.md#identity-and-lifetime) already
-  requires of a release. A fact the parent must know is an outbound message
-  the child sends when it becomes true.
-- Two components that claim one contract MAY use different states. The
-  mock's single `else` state and another component's machine can both
-  claim `Ping`.
+- `in pattern -> Phase;` is a message accepted in that phase. `out pattern ->
+  Phase;` is a message that may be sent up in that phase. The arrow names the
+  phase the protocol is in afterward. A phase MAY list more than one of
+  either.
+- A contract MUST have exactly one `start`. Phase names MUST be unique. Each
+  target MUST name a phase of the same contract. A contract with no
+  transition MUST fail check.
+- A contract MUST NOT declare a field or a port.
+- Within a phase, the first transition of the right kind whose pattern
+  matches the message is the one taken.
+- A parent MUST NOT read a child's machine state, fields, or mailbox. It
+  learns the child's phase from the contract and from the messages it has
+  sent and received. A fact the parent must know is an outbound message the
+  child sends when it becomes true, as
+  [components](./components.spec.md#identity-and-lifetime) already requires of
+  a release.
 - A contract's name MUST be unique among the contracts and components in
   its module.
 
 ### Claiming a contract
 
-- A component claims the contracts it fulfills on its declaration. Omitting
-  the claim means it fulfills none.
+- A component claims the contract it fulfills on its declaration. Omitting
+  the claim means it fulfills none. A component MUST claim at most one
+  contract.
 
 ```kith
 export component NetPing fulfills Ping {
-  start {
-    on @Ping host: string {
+  start Idle {
+    on down @Ping host:string {
+      send self @Probe host;
+      goto Working;
+    }
+  }
+
+  state Working {
+    on self @Probe "down" {
+      send up @Unreachable "down";
+      goto Idle;
+    }
+    on self @Probe host:string {
       send up @Pong host 1;
+      send self @Finish host;
+      goto Reported;
+    }
+  }
+
+  state Reported {
+    on self @Finish host:string {
+      send up @Done host;
+      goto Idle;
     }
   }
 }
 ```
 
-- Several contracts are written as a comma-separated list
-  (`fulfills Ping, Probe`). Each name MUST resolve to a contract. An unknown
-  name MUST fail check.
-- Check MUST NOT treat the claim as proof that the component fulfills the
-  contract. In particular, check MUST NOT require every inbound pattern to
-  have a handler, MUST NOT require every outbound pattern to be produced,
-  and MUST NOT accept the claim as a substitute for either of those.
-- A component that claims `Ping` and has no handler for `@Ping` MUST still
-  parse and check. Coverage is not what the claim means.
+- The name MUST resolve to a contract. An unknown name MUST fail check.
+- Check MUST fail a claimant that does not implement the machine:
+  - Its start state MUST have the name of the contract's start.
+  - It MUST have a state for every phase, by name, and MUST NOT have a state
+    the contract does not name.
+  - For every transition that moves a phase to a different phase, a handler
+    of the state with that name MUST contain `goto` that target. A claimant
+    that never leaves `Idle` for `Working` is not `Ping`.
+- Check MUST NOT decide whether a handler's pattern or sends are the
+  contract's messages. That is a runtime check.
 
 ### Runtime verification
 
-- The runtime MUST be able to test one message against one contract's
-  inbound patterns and against its outbound patterns.
+- The runtime MUST be able to test one message against the `in` patterns,
+  or the `out` patterns, of one phase of one contract.
 - A component that claims no contract is not checked by this chapter. Its
   sends follow [components](./components.spec.md#routing).
-- When a component that claims one or more contracts `send up`s a reply,
-  that reply MUST match an outbound pattern of at least one claimed
-  contract. A reply that matches none MUST fail that send, with a
-  diagnostic naming the component and the contracts it claims. The failure
-  happens when the reply is sent, not because the component was declared.
-- An inbound message that matches no inbound pattern of the claimed
-  contracts MUST still be delivered. The runtime MUST NOT reject it for
-  being outside the contract. A component MAY handle messages the contract
-  does not name, including by `else`. Inbound is open. `@Record` is one
-  such message, and it is not a special exemption.
-- The runtime MUST NOT, at check or at startup, walk the contract and
-  require a handler for each inbound pattern.
-- Check MUST NOT reject an expectation because its projection might fail
-  the outbound patterns. A projection that sends `@Nope` checks. The
-  failure is the `send up`, under the rule above.
+- A claimant's turn begins in the phase named by its machine state.
+- A message that reaches the claimant from its parent, by `send to` or
+  `send down`, and matches an `in` of that phase, moves the protocol to the
+  target before the handler runs. The same message that matches no `in` is
+  still delivered, and the protocol does not move. Inbound is open. A
+  component MAY handle messages the contract does not name, including by
+  `else`. Such a message MUST NOT move the machine.
+- Every `send up` the handler makes MUST match an `out` of the protocol's
+  current phase and moves it to the target. A reply that matches none MUST
+  fail that turn, with a diagnostic naming the component, the contract, and
+  the phase. A message that is legal in another phase is still a failure
+  here. The failure happens when the reply is sent, not because the
+  component was declared.
+- A message sent by `send self`, by `send to` a port, or by `send down` is not
+  a contract message. A handler that runs because of one is still a turn, and
+  its `send up` is checked the same way.
+- When a turn ends without completing, the machine's state MUST be the
+  protocol's phase. If they differ, the turn MUST fail with a diagnostic
+  naming the component, the state, the contract, and the phase. A failed turn
+  commits nothing, as [components](./components.spec.md#behavior) already
+  requires of a failed transition.
+- The runtime MUST NOT, at check or at startup, walk the contract's patterns
+  and require a handler for each. Handlers are verified by the messages they
+  send.
 
 ### Dynamic handling
 
@@ -141,9 +189,9 @@ export component NetPing fulfills Ping {
 - When the kind is a component, the scene MUST fill it with that component,
   as [scenes](./scenes.spec.md#constraints) requires.
 - When the kind is a contract, the scene MUST fill it with a component that
-  claims that contract. Check verifies the claim. Check MUST NOT require
-  the component's handlers, or a mock's expectations, to cover the
-  contract.
+  claims that contract, or a mock for that contract. Check verifies the
+  claim, including the machine it implies for a declared component. A mock
+  has no machine, and check MUST NOT require one.
 
 ## Mechanism
 
@@ -153,9 +201,13 @@ export component NetPing fulfills Ping {
 component. It is not a declaration form. Construction sets its fields.
 Parentheses stay field setters.
 
+A mock fulfills its contract without implementing it. Its kind records the
+messages it is sent and does not enforce the protocol. It has no phases,
+and check MUST NOT require it to have the states the contract names.
+
 - `contract` is the one contract this instance claims. A mock MUST claim
-  exactly one contract. A component that claims `Ping` and `Probe` is two
-  mocks, one for each. Check MUST fail a `Mock` construction that omits
+  exactly one contract. A component that must stand in for two contracts is
+  two mocks, one for each. Check MUST fail a `Mock` construction that omits
   `contract` or names something that is not a contract.
 - `expects` is an ordered script of expectations. The setter's value is
   that list of patterns. This field is the one construction argument whose
@@ -199,9 +251,10 @@ third sends `@Pong` with `rtt` 2.
   that message to the record, then match it against the first expectation
   that has not been consumed.
 - If that expectation matches, the mock MUST consume it and `send up` each
-  message in the projection, in order. Each of those sends is checked by
-  [runtime verification](#runtime-verification). An empty projection
-  consumes the step and sends nothing.
+  message in the projection, in order. Those sends are not checked against
+  the claimed contract, so a script MAY send a message the contract does not
+  allow in that phase. An empty projection consumes the step and sends
+  nothing.
 - A step is consumed once. It MUST NOT be offered to a later message.
   The same reply on two arrivals is two steps.
 - If that expectation does not match, or every expectation has been
@@ -210,8 +263,7 @@ third sends `@Pong` with `rtt` 2.
   The mock MUST NOT invent a reply. A finished script does not start again.
 - `@Record` MUST NOT be appended. The mock MUST `send up`
   `@Record { messages: record }`, where `record` is the messages accepted
-  so far, in arrival order. That reply is the mock's inspection. It MUST
-  NOT be required to match an outbound pattern of the claimed contract.
+  so far, in arrival order. That reply is the mock's inspection.
 - A parent asserts the record by sending `@Record` and matching the reply.
   There is no assertion statement. The record is the mock's state.
 
@@ -221,18 +273,47 @@ on up @Record { messages: [ @Ping "example.com" ] } {
 }
 ```
 
+## Syntax tree
+
+The grammar MUST project contract source to this tagged data shape, beside
+the component shapes in [components](./components.spec.md#syntax-tree). The
+interpreter MUST accept the same shape constructed without parsing.
+
+- `{ kind: "contract", name: string, phases: [Phase] }`
+- `{ kind: "phase", name: string, start: boolean, transitions: [Transition] }`
+- `{ kind: "in" | "out", pattern: Pattern, target: string }`
+
+A program MUST carry its contracts as `contracts: [Contract]`. Exactly one
+phase MUST have `start: true`. A component MUST carry `fulfills: [string]`.
+Omitted and empty both mean it claims none. More than one name MUST fail
+check.
+
 ## Why this design
 
-- **A contract has no states.** The parent cannot see a child's machine.
-  The messages are the only shared surface. Naming `Waiting` in `Ping`
-  would force `NetPing` and `Mock` to be the same machine, which is the
-  inheritance Kith does not have. When the parent must hear that the child
-  is waiting, the child `send up`s that fact.
-- **A claim is not coverage.** The mock's expectations exist on the
-  instance, after construction. Check never sees them as `on` clauses.
-  Treating `fulfills Ping` as proof that every `@Ping` is handled would
-  reject that mock, and would also reject a component whose `else` matches
-  patterns it holds. The runtime checks the reply that was actually sent.
+- **A contract is a machine because replies depend on order.** `@Done` is
+  legal after `@Pong` and wrong before it. An alphabet of messages cannot say
+  that, and a parent that has to plan its sends needs it said. The contract
+  says it once, in one place, and the parent reads it there.
+- **The claimant implements the machine.** A claim that checked only the
+  alphabet would let `NetPing` skip `Working` and be wrong at run time with
+  nothing to catch it. Writing the states by name lets check see a missing
+  state or a move that is never made, and lets the runtime compare the
+  machine to the phase after every turn. The messages themselves can only be
+  seen when they are sent, so those are verified then.
+- **The machine state is the phase.** The runtime does not keep a second
+  machine. A turn starts in the state's name, and the end-of-turn check asks
+  the one question that matters: did the handlers leave the component where
+  the protocol says it is.
+- **Inbound stays open.** `@Record` is not an inbound `Ping`. A component may
+  accept a message the contract does not name and still claim the contract,
+  as long as that message does not move the machine. Closing the inbound side
+  would make both illegal. The checks that do happen are on the way out and
+  at the end of the turn.
+- **Verification is a property of the kind.** A declared component enforces
+  because a wrong reply is a bug in it. A mock is test data. Making it
+  enforce would force a test to fix its script before it could show how its
+  parent copes with a child that breaks the protocol, and a mock that
+  implemented every state would be a component, not a script.
 - **Expectations are patterns.** A pattern projection (`pattern ->
   expression`) already binds names and computes a value. Putting `on`
   and `else` inside `()` would be a second handler language in the field
@@ -246,11 +327,6 @@ on up @Record { messages: [ @Ping "example.com" ] } {
   message and sends nothing. When the current step does not match, or the
   script is finished, the mock also sends nothing and does not fail.
   Inventing `@Pong` would report a result nobody wrote.
-- **Inbound stays open.** `@Record` is not an inbound `Ping`. A component
-  may also accept a message the contract does not name and still claim the
-  contract. Closing the inbound side would make both illegal. The check
-  that does happen is on the way out.
 - **Inspection is a message.** A parent cannot read a child's fields. The
-  record is answered by `@Record`. That reply is not an outbound message of
-  the claimed contract, and the inbound side is open, so neither check
-  rejects it.
+  record is answered by `@Record`. A mock does not enforce, so the reply
+  needs no exemption.

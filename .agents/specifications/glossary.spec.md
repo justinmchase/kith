@@ -43,11 +43,11 @@ capitals.
   (`name: Kind;`). `Kind` is a component or a
   [contract](./contracts.spec.md). The scene fills it.
   `send to name` addresses that instance.
-- **Contract**: a named message protocol: inbound patterns and outbound
-  patterns. It is not a component. A component may claim zero or more
-  contracts. The claim is not proof that its handlers cover them.
-  [Contracts](./contracts.spec.md) define the claim, the runtime check,
-  and `Mock`.
+- **Contract**: a named message protocol written as phases: in each phase,
+  the inbound and outbound patterns and the phase each moves to. It is not a
+  component. A component may claim at most one contract and then implements
+  its states. [Contracts](./contracts.spec.md) define the claim, the runtime
+  check, and `Mock`.
 
 ## Uffda
 

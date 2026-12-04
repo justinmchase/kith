@@ -14,8 +14,6 @@ Preconditions:
   - `@Ping host: string -> []`
   - `@Ping host: string -> [ [@Pong, host, 1], [@Done, host] ]`
   - `@Ping host: string -> [ [@Pong, host, 2] ]`
-- `Ping` includes outbound `@Done host: string`, so the second reply is
-  a message the contract allows.
 - The parent sends `@Ping "example.com"` three times.
 
 Expected behavior:

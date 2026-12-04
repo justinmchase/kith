@@ -47,8 +47,8 @@ capitals.
   `a = B()`).
 - When a port's declared kind is a [contract](./contracts.spec.md#ports),
   check MUST accept a fill whose component claims that contract, and MUST
-  fail a fill whose component does not. Check MUST NOT require the
-  component to cover the contract.
+  fail a fill whose component does not. A claimant's machine is verified
+  where the component is declared, and a mock has none to verify.
 - Check MUST fail if `name = Kind()` names a port the parent kind does not
   declare.
 - `kith run` and `World::start` MUST run the unique exported scene of the

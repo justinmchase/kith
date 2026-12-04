@@ -44,13 +44,27 @@ pub struct Contract {
     pub kind: String,
     pub name: String,
     #[serde(default)]
-    pub patterns: Vec<ContractPattern>,
+    pub phases: Vec<Phase>,
 }
 
+/// One state of a contract's protocol machine. A claimant's machine must
+/// have a state of the same name.
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
-pub struct ContractPattern {
+pub struct Phase {
+    pub kind: String,
+    pub name: String,
+    pub start: bool,
+    #[serde(default)]
+    pub transitions: Vec<Transition>,
+}
+
+/// `in` is a message the claimant accepts in this phase. `out` is a message
+/// it may `send up` in this phase. Either one moves the protocol to `target`.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct Transition {
     pub kind: String,
     pub pattern: Json,
+    pub target: String,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
@@ -253,6 +267,21 @@ impl Program {
             [] => Err("program must export exactly one scene".into()),
             _ => Err("program exports more than one scene".into()),
         }
+    }
+}
+
+impl Contract {
+    pub fn start_phase(&self) -> Option<&Phase> {
+        let starts: Vec<_> = self.phases.iter().filter(|phase| phase.start).collect();
+        if starts.len() == 1 {
+            Some(starts[0])
+        } else {
+            None
+        }
+    }
+
+    pub fn phase(&self, name: &str) -> Option<&Phase> {
+        self.phases.iter().find(|phase| phase.name == name)
     }
 }
 
