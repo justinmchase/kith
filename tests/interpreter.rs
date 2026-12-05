@@ -35,6 +35,8 @@ fn idle(name: &str, ports: Vec<Port>, handlers: Vec<Handler>) -> Component {
             named: true,
             handlers,
         }],
+        attributes: vec![],
+        metadata: Default::default(),
     }
 }
 
@@ -67,6 +69,8 @@ fn counting(name: &str) -> Component {
                 }],
             }],
         }],
+        attributes: vec![],
+        metadata: Default::default(),
     }
 }
 
@@ -102,6 +106,7 @@ fn scene_program(components: Vec<Component>, root: Instance) -> Program {
         kind: "program".into(),
         imports: vec![],
         exports,
+        decorators: vec![],
         contracts: vec![],
         components,
         scenes: vec![Scene {
@@ -556,6 +561,8 @@ fn unreachable_children_are_destroyed_between_turns() {
         ],
         ports: parent.ports,
         states: parent.states,
+        attributes: vec![],
+        metadata: Default::default(),
     };
     let program = scene_program(
         vec![parent, child, item, idle("Grand", vec![], vec![])],
@@ -672,6 +679,8 @@ fn a_transition_constructs_an_unnamed_child_that_inits_once() {
         fields: vec![field("phase"), field("saw")],
         ports: item.ports,
         states: item.states,
+        attributes: vec![],
+        metadata: Default::default(),
     };
     let child = idle(
         "Child",
@@ -755,6 +764,8 @@ fn a_transition_constructs_an_unnamed_child_that_inits_once() {
         fields: vec![field("heard")],
         ports: parent.ports,
         states: parent.states,
+        attributes: vec![],
+        metadata: Default::default(),
     };
     let program = scene_program(
         vec![
@@ -1946,6 +1957,8 @@ fn first_matching_handler_consumes_the_message() {
                 },
             ],
         }],
+        attributes: vec![],
+        metadata: Default::default(),
     };
     let program = scene_program(vec![one], instance("One", None, vec![]));
     let mut world = World::start(program).expect("start");
@@ -3840,4 +3853,181 @@ export scene Main {{
     let record = show_field(&world, "record");
     assert!(record.contains("Ping"), "{record}");
     assert!(record.contains("example.com"), "{record}");
+}
+
+#[test]
+// req:decorators-003
+fn a_decorator_records_metadata_and_does_not_change_behavior() {
+    let decorated = r#"
+export Logged;
+export Tag;
+export Box;
+export Ping;
+export Main;
+
+decorator Logged = { kind: "logged" };
+decorator Tag<name: string> = { kind: "tag", name: name };
+
+[Logged]
+[Tag "net"]
+component Box {
+  field heard: number = 0;
+  start {
+    on down @Go n:number {
+      heard -> n;
+      complete 0;
+    }
+  }
+}
+
+[Tag "protocol"]
+contract Ping {
+  start Idle {
+    in @Ping host: string -> Idle;
+  }
+}
+
+export scene Main {
+  Box()
+}
+"#;
+    let plain = r#"
+export Box;
+export Main;
+
+component Box {
+  field heard: number = 0;
+  start {
+    on down @Go n:number {
+      heard -> n;
+      complete 0;
+    }
+  }
+}
+
+export scene Main {
+  Box()
+}
+"#;
+    let prepared = World::prepare(parse_program(decorated)).expect("prepare");
+    let box_component = prepared.component("Box").expect("Box");
+    assert_eq!(
+        box_component.metadata.get("Logged"),
+        Some(&json!({ "kind": "logged" }))
+    );
+    assert_eq!(
+        box_component.metadata.get("Tag"),
+        Some(&json!({ "kind": "tag", "name": "net" }))
+    );
+    let ping = prepared.contract("Ping").expect("Ping");
+    assert_eq!(
+        ping.metadata.get("Tag"),
+        Some(&json!({ "kind": "tag", "name": "protocol" }))
+    );
+
+    let mut decorated_world = World::start(parse_program(decorated)).unwrap();
+    let mut plain_world = World::start(parse_program(plain)).unwrap();
+    let go = kith::doc::array([kith::doc::symbol("Go"), kith::doc::number(7.0)]);
+    decorated_world.inject_document(go.clone()).unwrap();
+    plain_world.inject_document(go).unwrap();
+    decorated_world.run_until_idle().unwrap();
+    plain_world.run_until_idle().unwrap();
+    assert_eq!(
+        decorated_world.field(decorated_world.root_id(), "heard"),
+        plain_world.field(plain_world.root_id(), "heard")
+    );
+    assert_eq!(
+        decorated_world.field(decorated_world.root_id(), "heard"),
+        Some(&json!(7.0))
+    );
+}
+
+#[test]
+// req:decorators-004
+fn unknown_duplicate_and_colliding_decorators_fail_check() {
+    let unknown = r#"
+export Box;
+export Main;
+
+[Missing]
+component Box {
+  start {
+    on any {}
+  }
+}
+
+export scene Main {
+  Box()
+}
+"#;
+    let err = World::check(&parse_program(unknown))
+        .expect_err("unknown decorator")
+        .to_string();
+    assert!(err.contains("unknown decorator Missing"), "{err}");
+
+    let duplicate = r#"
+export Logged;
+export Box;
+export Main;
+
+decorator Logged = { kind: "logged" };
+
+[Logged]
+[Logged]
+component Box {
+  start {
+    on any {}
+  }
+}
+
+export scene Main {
+  Box()
+}
+"#;
+    let err = World::check(&parse_program(duplicate))
+        .expect_err("duplicate decorator")
+        .to_string();
+    assert!(err.contains("duplicate decorator Logged"), "{err}");
+
+    let collide_decorator = r#"
+export Box;
+export Main;
+
+decorator Box = { kind: "x" };
+
+component Box {
+  start {
+    on any {}
+  }
+}
+
+export scene Main {
+  Box()
+}
+"#;
+    let err = World::check(&parse_program(collide_decorator))
+        .expect_err("decorator collides with component")
+        .to_string();
+    assert!(err.contains("collides"), "{err}");
+
+    let collide_component = r#"
+export Logged;
+export Main;
+
+decorator Logged = { kind: "logged" };
+
+component Logged {
+  start {
+    on any {}
+  }
+}
+
+export scene Main {
+  Logged()
+}
+"#;
+    let err = World::check(&parse_program(collide_component))
+        .expect_err("component collides with decorator")
+        .to_string();
+    assert!(err.contains("collides"), "{err}");
 }

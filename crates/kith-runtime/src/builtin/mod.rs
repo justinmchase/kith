@@ -331,6 +331,8 @@ fn host_component(name: &str) -> Component {
             named: false,
             handlers: Vec::new(),
         }],
+        attributes: Vec::new(),
+        metadata: Default::default(),
     }
 }
 
@@ -339,6 +341,8 @@ fn occupied(program: &Program, name: &str) -> Option<&'static str> {
         Some("component")
     } else if program.contract(name).is_some() {
         Some("contract")
+    } else if program.decorator(name).is_some() {
+        Some("decorator")
     } else if program.scene(name).is_some() {
         Some("scene")
     } else if program.functions.iter().any(|item| item == name) {

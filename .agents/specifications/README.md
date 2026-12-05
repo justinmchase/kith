@@ -22,6 +22,8 @@ primitives rather than redefining them.
   tree.
 - [Contracts](./contracts.spec.md): message protocols, the fulfillment claim,
   the runtime check, and the built-in `Mock`.
+- [Decorators](./decorators.spec.md): decorator declarations and `[Name]`
+  attributes on components and contracts.
 - [Scenes](./scenes.spec.md): the instance tree, port fills, unnamed children,
   and Uffda-shaped import/export.
 - [Dispatch](./dispatch.spec.md): the runtime that treats components and

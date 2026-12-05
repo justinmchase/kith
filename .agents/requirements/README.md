@@ -44,6 +44,13 @@ verify it cite it with `req:{id}`.
 - [A mock does not enforce the contract](./contracts/007-mock-does-not-enforce.requirement.md)
 - [A contract is a well-formed machine](./contracts/008-contract-is-a-machine.requirement.md)
 
+## Decorators
+
+- [Decorator declaration](./decorators/001-decorator-declaration.requirement.md)
+- [Attributes on components and contracts](./decorators/002-attributes-on-components-and-contracts.requirement.md)
+- [Metadata only](./decorators/003-metadata-only.requirement.md)
+- [Unknown and duplicate decorators](./decorators/004-unknown-and-duplicate.requirement.md)
+
 ## Scenes
 
 - [Nested construction](./scenes/001-nested-construction.requirement.md)

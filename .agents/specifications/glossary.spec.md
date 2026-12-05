@@ -14,8 +14,8 @@ capitals.
 
 - A chapter MUST use a term from this glossary only with the meaning given here.
 - A keyword that names one of these concepts MUST be the term itself (for
-  example `component`, `contract`, `scene`, `send`, `to`, `else`, `goto`,
-  `complete`, `after`, `up`, `down`, `self`, `init`, `or`).
+  example `component`, `contract`, `decorator`, `scene`, `send`, `to`,
+  `else`, `goto`, `complete`, `after`, `up`, `down`, `self`, `init`, `or`).
 - A new concept MUST be added here before a chapter relies on it.
 - Kith MUST NOT take Coleslaw's domain terms (aggregate, manager, reactor,
   controller, command, event as Coleslaw defines them). Those belong to
@@ -48,6 +48,14 @@ capitals.
   component. A component may claim at most one contract and then implements
   its states. [Contracts](./contracts.spec.md) define the claim, the runtime
   check, and `Mock`.
+- **Decorator**: a named declaration that produces a value when applied to a
+  component or contract through an attribute. Its name is not an ordinary
+  reference. [Decorators](./decorators.spec.md) define declaration, attributes,
+  and metadata.
+- **Attribute**: a `[Name]` or `[Name arg…]` prefix on a component or contract
+  that applies a decorator.
+- **Metadata**: the object of applied decorator return values on one
+  declaration, keyed by decorator name.
 
 ## Uffda
 
