@@ -787,10 +787,12 @@ artifacts, and snapshots MUST use the Uffda data codec, not JSON.
 Uffda pattern and expression subtrees keep Uffda's own AST kinds (`over`,
 `variable`, `invocation`, `number`, `resolve`, …).
 
-- `{ kind: "program", imports: [Import], exports: [Export], components: [Component], scenes: [Scene] }`
+- `{ kind: "program", imports: [Import], exports: [Export], decorators: [Decorator], contracts: [Contract], components: [Component], scenes: [Scene] }`
 - `{ kind: "import", moduleUrl: string, names: [string] }`
 - `{ kind: "export", name: string }`
-- `{ kind: "component", name: string, fields: [Field], ports: [Port], states: [State] }`
+- `{ kind: "component", name: string, fulfills: [string], fields: [Field], ports: [Port], states: [State], attributes: [Attribute], metadata: object }`
+- Decorator and attribute shapes are in
+  [decorators](./decorators.spec.md#syntax-tree).
 - `{ kind: "field", name: string, pattern: Pattern, init: Expression, rules: [FieldRule] }`
 - FieldRule: `{ states: [string], write: boolean, pre: Pattern | null, post: Pattern | null }`
 - `{ kind: "port", component: string, name: string }`

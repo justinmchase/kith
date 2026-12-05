@@ -279,14 +279,15 @@ The grammar MUST project contract source to this tagged data shape, beside
 the component shapes in [components](./components.spec.md#syntax-tree). The
 interpreter MUST accept the same shape constructed without parsing.
 
-- `{ kind: "contract", name: string, phases: [Phase] }`
+- `{ kind: "contract", name: string, phases: [Phase], attributes: [Attribute], metadata: object }`
 - `{ kind: "phase", name: string, start: boolean, transitions: [Transition] }`
 - `{ kind: "in" | "out", pattern: Pattern, target: string }`
 
 A program MUST carry its contracts as `contracts: [Contract]`. Exactly one
 phase MUST have `start: true`. A component MUST carry `fulfills: [string]`.
 Omitted and empty both mean it claims none. More than one name MUST fail
-check.
+check. Attribute and metadata shapes follow
+[decorators](./decorators.spec.md#syntax-tree).
 
 ## Why this design
 

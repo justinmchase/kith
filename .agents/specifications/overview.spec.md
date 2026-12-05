@@ -14,9 +14,10 @@ capitals.
 
 Kith is a runtime layer for programs whose structure is a tree of components
 and whose work is messages and state machines. A Kith program
-declares components, contracts, and scenes. The Kith runtime constructs the
-exported scene, dispatches messages by matching them as Uffda patterns, runs
-enabled transitions, and executes independent actors in parallel.
+declares components, contracts, decorators, and scenes. The Kith runtime
+constructs the exported scene, dispatches messages by matching them as Uffda
+patterns, runs enabled transitions, and executes independent actors in
+parallel.
 
 Kith is built with Uffda: its grammar is a Uffda language, messages are matched
 by Uffda patterns, and expressions are Uffda expressions. Higher-level languages
