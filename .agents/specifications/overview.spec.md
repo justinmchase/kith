@@ -14,14 +14,15 @@ capitals.
 
 Kith is a runtime layer for programs whose structure is a tree of components
 and whose work is messages and state machines. A Kith program
-declares components and scenes. The Kith runtime constructs the
+declares components, contracts, and scenes. The Kith runtime constructs the
 exported scene, dispatches messages by matching them as Uffda patterns, runs
 enabled transitions, and executes independent actors in parallel.
 
 Kith is built with Uffda: its grammar is a Uffda language, messages are matched
 by Uffda patterns, and expressions are Uffda expressions. Higher-level languages
 MAY be built on Kith. They MUST use Kith's component, scene, and dispatch
-primitives rather than defining their own.
+primitives, and its [contracts](./contracts.spec.md), rather than defining
+their own.
 
 ## What Kith is not
 
@@ -78,7 +79,7 @@ primitives rather than defining their own.
 ```text
 Uffda     grammars, patterns, expressions, matching
   ↓
-Kith      component, scene, actor dispatch
+Kith      component, contract, scene, actor dispatch
   ↓
 Coleslaw  business applications
 ```
@@ -129,4 +130,6 @@ everything outside a machine's control. The language MUST stay checkable.
 - **Syntax spelling.** The first-slice declaration form is frozen in
   [components](./components.spec.md#declaration) and
   [scenes](./scenes.spec.md#declaration). Later keywords MUST NOT
-  silently change that form.
+  silently change that form. `contract` and `fulfills` are specified in
+  [contracts](./contracts.spec.md) and are not a silent change to that
+  form.

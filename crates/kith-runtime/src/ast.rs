@@ -9,6 +9,8 @@ pub struct Program {
     #[serde(default)]
     pub exports: Vec<Export>,
     #[serde(default)]
+    pub contracts: Vec<Contract>,
+    #[serde(default)]
     pub components: Vec<Component>,
     #[serde(default)]
     pub scenes: Vec<Scene>,
@@ -38,9 +40,41 @@ pub struct Export {
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct Contract {
+    pub kind: String,
+    pub name: String,
+    #[serde(default)]
+    pub phases: Vec<Phase>,
+}
+
+/// One state of a contract's protocol machine. A claimant's machine must
+/// have a state of the same name.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct Phase {
+    pub kind: String,
+    pub name: String,
+    pub start: bool,
+    #[serde(default)]
+    pub transitions: Vec<Transition>,
+}
+
+/// `in` is a message the claimant accepts in this phase. `out` is a message
+/// it may `send up` in this phase. Either one moves the protocol to `target`.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct Transition {
+    pub kind: String,
+    pub pattern: Json,
+    pub target: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct Component {
     pub kind: String,
     pub name: String,
+    /// Contracts this component claims. Empty means it claims none.
+    /// The claim is not proof that its handlers cover those contracts.
+    #[serde(default)]
+    pub fulfills: Vec<String>,
     #[serde(default)]
     pub fields: Vec<Field>,
     #[serde(default)]
@@ -198,6 +232,10 @@ impl Program {
             .find(|component| component.name == name)
     }
 
+    pub fn contract(&self, name: &str) -> Option<&Contract> {
+        self.contracts.iter().find(|contract| contract.name == name)
+    }
+
     pub fn kind(&self, name: &str) -> Option<Kind<'_>> {
         let component = self.component(name)?;
         Some(Kind {
@@ -229,6 +267,21 @@ impl Program {
             [] => Err("program must export exactly one scene".into()),
             _ => Err("program exports more than one scene".into()),
         }
+    }
+}
+
+impl Contract {
+    pub fn start_phase(&self) -> Option<&Phase> {
+        let starts: Vec<_> = self.phases.iter().filter(|phase| phase.start).collect();
+        if starts.len() == 1 {
+            Some(starts[0])
+        } else {
+            None
+        }
+    }
+
+    pub fn phase(&self, name: &str) -> Option<&Phase> {
+        self.phases.iter().find(|phase| phase.name == name)
     }
 }
 

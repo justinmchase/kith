@@ -10,8 +10,9 @@ Delayed sends stay in [timers](./timers.spec.md). Terms are defined in the
 `kith:crypto`, `kith:path`, and `kith:process` are defined in
 [edges](./edges.spec.md). `kith:random` is defined in
 [random](./random.spec.md). `kith:store` is defined in
-[persistence](./persistence.spec.md). The host MUST register those two
-modules with the same rule as the modules this chapter defines.
+[persistence](./persistence.spec.md). `kith:mock` is defined in
+[contracts](./contracts.spec.md#the-mock). The host MUST register those
+three modules with the same rule as the modules this chapter defines.
 
 ## Conventions
 

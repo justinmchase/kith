@@ -1,0 +1,27 @@
+---
+id: contracts-005
+title: "@Record replies with the recorded messages and is not itself recorded"
+spec_ref: .agents/specifications/contracts.spec.md#the-mock
+---
+
+# Record is answered by a message
+
+## Requirement
+
+Preconditions:
+
+- A mock has accepted `@Ping "example.com"` and has not replied,
+  or has replied from an expectation.
+- The parent `send to`s the mock `@Record`.
+
+Expected behavior:
+
+- The mock MUST `send up`
+  `@Record { messages: [ @Ping "example.com" ] }` when that was
+  the only accepted message.
+- `@Record` MUST NOT be appended to the record.
+- The reply MUST NOT fail, because a mock does not enforce `Ping`.
+
+Postconditions:
+
+- Tests: `tests/interpreter.rs` (`req:contracts-005`).

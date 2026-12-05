@@ -33,6 +33,17 @@ verify it cite it with `req:{id}`.
 - [A field exists only in the states its in clauses name](./components/026-state-scoped-fields.requirement.md)
 - [send to a field sends to one value or offers each array element](./components/027-send-to-array-field.requirement.md)
 
+## Contracts
+
+- [A claimant implements the contract's states](./contracts/001-claim-implements-states.requirement.md)
+- [A reply must match the current phase](./contracts/002-reply-matches-phase.requirement.md)
+- [A mock records and does not fail](./contracts/003-mock-records.requirement.md)
+- [Each message consumes one expectation](./contracts/004-expectation-reply.requirement.md)
+- [Record is answered by a message](./contracts/005-record-message.requirement.md)
+- [A contract port accepts a claim](./contracts/006-contract-port.requirement.md)
+- [A mock does not enforce the contract](./contracts/007-mock-does-not-enforce.requirement.md)
+- [A contract is a well-formed machine](./contracts/008-contract-is-a-machine.requirement.md)
+
 ## Scenes
 
 - [Nested construction](./scenes/001-nested-construction.requirement.md)
