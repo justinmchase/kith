@@ -1,6 +1,6 @@
 [package]
 name = "kith"
-version = "0.1.1"
+version = "0.1.2"
 edition = "2021"
 license = "MIT"
 description = "Kith CLI: parse, check, compile, and run .kith programs"
@@ -17,7 +17,7 @@ name = "kith"
 path = "src/main.rs"
 
 [dependencies]
-kith-runtime = { path = "crates/kith-runtime", version = "0.1.1" }
+kith-runtime = { path = "crates/kith-runtime", version = "0.1.2" }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
 uffda-runtime = { git = "https://github.com/justinmchase/uffda", tag = "0.11.0", default-features = false }
