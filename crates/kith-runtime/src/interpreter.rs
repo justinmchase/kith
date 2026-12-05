@@ -1,5 +1,6 @@
 use crate::ast::{
-    Attribute, Component, ConstructArg, Contract, Decorator, Field, Instance, Program, Statement,
+    Attribute, Component, ConstructArg, Contract, Decorator, Field, Instance, Program, Scene,
+    Statement, DEFAULT_TEST_TIMEOUT_MS,
 };
 use crate::builtin::{self, Driver};
 use crate::dispatch::{ActorId, Dispatcher, Message};
@@ -114,6 +115,10 @@ pub struct World {
     pending_release: Vec<ActorId>,
     pending_init: Vec<ActorId>,
     pending_dynamic: Vec<ActorId>,
+    /// Fixture component name → live actor for `@Module` / `@Run` scopes.
+    module_fixtures: HashMap<String, ActorId>,
+    /// Root of the current test space, when running `kith test`.
+    space_root: Option<ActorId>,
 }
 
 struct IoHub {
@@ -219,8 +224,7 @@ impl World {
     }
 
     /// Start a prepared-or-raw program on a specific scene root. Used by
-    /// `kith test` for parameter-free `[Test]` scenes. Parameterized fixtures
-    /// are checked separately and need the fixture runner.
+    /// `kith test` for parameter-free `[Test]` scenes.
     pub fn start_scene(program: Program, scene_name: &str) -> Result<Self, Error> {
         let program = Self::prepare(program)?;
         let scene = program
@@ -229,11 +233,275 @@ impl World {
             .clone();
         if !scene.parameters.is_empty() || scene.metadata.contains_key("Use") {
             return Err(Error::new(format!(
-                "scene {scene_name} needs fixtures; use kith test's fixture runner"
+                "scene {scene_name} needs fixtures; use World::run_test_space"
             )));
         }
         let root = scene.root.to_run_instance().map_err(Error::new)?;
-        Self::open_root(program, root, 0, 1)
+        let mut world = Self::open_root(program, root, 0, 1)?;
+        world.space_root = Some(ActorId(1));
+        Ok(world)
+    }
+
+    /// Build one test space on this host: bind `[Use]` fixtures, place/construct
+    /// the scene body, init new instances, then return. Caller drains and tears
+    /// down with `finish_test_space`.
+    pub fn run_test_space(&mut self, scene_name: &str) -> Result<(), Error> {
+        let scene = self
+            .program
+            .scene(scene_name)
+            .ok_or_else(|| Error::new(format!("unknown scene {scene_name}")))?
+            .clone();
+        if !scene.is_test() {
+            return Err(Error::new(format!("scene {scene_name} is not a Test")));
+        }
+        let plan = fixture_plan(&self.program, &scene)?;
+        let mut bindings = HashMap::new();
+        let mut space_ids = HashSet::new();
+        for binding in &plan {
+            let id = self.ensure_fixture(binding, &mut space_ids)?;
+            bindings.insert(binding.parameter.clone(), id);
+        }
+        let root = self.materialize_node(&scene.root, None, &bindings, &mut space_ids)?;
+        self.space_root = Some(root);
+        let mut to_init: Vec<_> = space_ids.into_iter().collect();
+        to_init.sort_by_key(|id| id.0);
+        for id in to_init {
+            if self.instances.contains_key(&id) {
+                self.deliver(id, doc::null(), Route::Init)?;
+            }
+        }
+        Ok(())
+    }
+
+    pub fn select_tests(
+        &self,
+        name: Option<&str>,
+        categories: &[String],
+    ) -> (Vec<String>, Vec<(String, String)>) {
+        let (selected, skipped) = self.program.select_test_scenes(name, categories);
+        (
+            selected
+                .into_iter()
+                .map(|scene| scene.name.clone())
+                .collect(),
+            skipped
+                .into_iter()
+                .map(|(scene, reason)| (scene.name.clone(), reason))
+                .collect(),
+        )
+    }
+
+    pub fn test_timeout_ms(&self, scene_name: &str) -> Result<u64, Error> {
+        let scene = self
+            .program
+            .scene(scene_name)
+            .ok_or_else(|| Error::new(format!("unknown scene {scene_name}")))?;
+        Ok(scene_timeout_ms(scene))
+    }
+
+    /// Drain until the space root completes, fails, or `timeout_ms` elapses on
+    /// the dispatcher clock. Then detach module fixtures and drop space actors.
+    pub fn finish_test_space(&mut self, timeout_ms: u64) -> Result<(), Error> {
+        let root = self
+            .space_root
+            .ok_or_else(|| Error::new("no test space is open"))?;
+        let started = self.now;
+        let deadline = started.saturating_add(timeout_ms);
+        loop {
+            self.run_until_idle()?;
+            self.poll_io()?;
+            if self.completed(root) || self.exit_code().is_some() {
+                break;
+            }
+            if self.now >= deadline {
+                self.teardown_test_space()?;
+                return Err(Error::new(format!("test timed out after {timeout_ms}ms")));
+            }
+            let fired = self.fire_next_timer()?;
+            self.poll_io()?;
+            if self.completed(root) || self.exit_code().is_some() {
+                break;
+            }
+            if self.outstanding() == 0 && !self.listening() && !fired {
+                break;
+            }
+            if self.outstanding() > 0 || self.listening() {
+                self.wait_io(std::time::Duration::from_millis(50))?;
+            }
+            if self.now >= deadline {
+                self.teardown_test_space()?;
+                return Err(Error::new(format!("test timed out after {timeout_ms}ms")));
+            }
+        }
+        let result = if !self.completed(root) {
+            Err(Error::new("test did not complete"))
+        } else if !completion_ok(self.completion(root)) {
+            Err(Error::new("complete { ok: false }"))
+        } else {
+            Ok(())
+        };
+        self.teardown_test_space()?;
+        result
+    }
+
+    fn ensure_fixture(
+        &mut self,
+        binding: &FixtureBinding,
+        space_ids: &mut HashSet<ActorId>,
+    ) -> Result<ActorId, Error> {
+        match binding.scope.as_str() {
+            "Module" | "Run" => {
+                if let Some(id) = self.module_fixtures.get(&binding.fixture).copied() {
+                    return Ok(id);
+                }
+                let id = self.spawn_kind(&binding.fixture, None, &[])?;
+                self.deliver(id, doc::null(), Route::Init)?;
+                self.module_fixtures.insert(binding.fixture.clone(), id);
+                Ok(id)
+            }
+            _ => {
+                let id = self.spawn_kind(&binding.fixture, None, &[])?;
+                space_ids.insert(id);
+                Ok(id)
+            }
+        }
+    }
+
+    fn materialize_node(
+        &mut self,
+        node: &Instance,
+        parent: Option<ActorId>,
+        bindings: &HashMap<String, ActorId>,
+        space_ids: &mut HashSet<ActorId>,
+    ) -> Result<ActorId, Error> {
+        if node.is_place() {
+            let name = node
+                .name
+                .as_deref()
+                .ok_or_else(|| Error::new("place node missing name"))?;
+            let id = *bindings
+                .get(name)
+                .ok_or_else(|| Error::new(format!("unbound place {name}")))?;
+            if let Some(parent) = parent {
+                self.attach_child(parent, id, None)?;
+            }
+            for child in &node.children {
+                self.materialize_node(child, Some(id), bindings, space_ids)?;
+            }
+            return Ok(id);
+        }
+        if let Some(binding) = &node.binding {
+            let id = *bindings
+                .get(binding)
+                .ok_or_else(|| Error::new(format!("unbound parameter {binding}")))?;
+            let parent =
+                parent.ok_or_else(|| Error::new(format!("binding {binding} needs a parent")))?;
+            self.attach_child(parent, id, node.key.clone())?;
+            return Ok(id);
+        }
+        let id = self.spawn_kind(&node.component, parent, &node.args)?;
+        space_ids.insert(id);
+        if let Some(parent) = parent {
+            self.link_child(parent, id, node.key.clone(), &node.component)?;
+        }
+        for child in &node.children {
+            self.materialize_node(child, Some(id), bindings, space_ids)?;
+        }
+        Ok(id)
+    }
+
+    fn attach_child(
+        &mut self,
+        parent: ActorId,
+        child: ActorId,
+        key: Option<String>,
+    ) -> Result<(), Error> {
+        let component = self
+            .instances
+            .get(&child)
+            .ok_or_else(|| Error::new("unknown binding"))?
+            .kind
+            .clone();
+        self.detach_from_parent(child);
+        self.instances.get_mut(&child).expect("child").parent = Some(parent);
+        self.link_child(parent, child, key, &component)?;
+        Ok(())
+    }
+
+    fn link_child(
+        &mut self,
+        parent: ActorId,
+        child: ActorId,
+        key: Option<String>,
+        component: &str,
+    ) -> Result<(), Error> {
+        let parent_state = self
+            .instances
+            .get_mut(&parent)
+            .ok_or_else(|| Error::new("unknown parent"))?;
+        if let Some(key) = &key {
+            if parent_state
+                .children
+                .iter()
+                .any(|existing| existing.key.as_deref() == Some(key.as_str()))
+            {
+                return Err(Error::new(format!("duplicate port {key}")));
+            }
+        }
+        parent_state.children.push(ChildRef {
+            id: child,
+            key,
+            component: component.to_string(),
+            scene: true,
+            held_key: doc::null(),
+        });
+        Ok(())
+    }
+
+    fn detach_from_parent(&mut self, child: ActorId) {
+        let parent = self
+            .instances
+            .get(&child)
+            .and_then(|instance| instance.parent);
+        if let Some(parent) = parent {
+            if let Some(instance) = self.instances.get_mut(&parent) {
+                instance.children.retain(|entry| entry.id != child);
+            }
+        }
+        if let Some(instance) = self.instances.get_mut(&child) {
+            instance.parent = None;
+        }
+    }
+
+    fn teardown_test_space(&mut self) -> Result<(), Error> {
+        let module_ids: HashSet<ActorId> = self.module_fixtures.values().copied().collect();
+        for id in &module_ids {
+            self.detach_from_parent(*id);
+        }
+        let dead: Vec<ActorId> = self
+            .instances
+            .keys()
+            .copied()
+            .filter(|id| !module_ids.contains(id))
+            .collect();
+        let dead_set: HashSet<ActorId> = dead.iter().copied().collect();
+        self.timers.retain(|timer| !dead_set.contains(&timer.to));
+        self.joins.retain(|_, join| !dead_set.contains(&join.to));
+        let join_ids: HashSet<u64> = self.joins.keys().copied().collect();
+        self.timers
+            .retain(|timer| timer.join.is_none_or(|id| join_ids.contains(&id)));
+        self.routes
+            .retain(|(actor, _), _| !dead_set.contains(actor));
+        for id in &dead_set {
+            self.dispatcher.drop_actor(*id);
+            self.instances.remove(id);
+        }
+        self.space_root = None;
+        self.pending_init.clear();
+        self.pending_release.clear();
+        self.pending_dynamic.clear();
+        self.exit_code = None;
+        Ok(())
     }
 
     fn open(program: Program, now: u64, rng: u64) -> Result<Self, Error> {
@@ -271,14 +539,52 @@ impl World {
             pending_release: Vec::new(),
             pending_init: Vec::new(),
             pending_dynamic: Vec::new(),
+            module_fixtures: HashMap::new(),
+            space_root: None,
         };
         world.spawn_instance(&root, None)?;
         world.enqueue_inits()?;
         Ok(world)
     }
 
+    /// Empty host for `kith test`: program is prepared; fixtures and spaces
+    /// are built by `run_test_space`.
+    pub fn test_host(program: Program) -> Result<Self, Error> {
+        let program = Self::prepare(program)?;
+        Ok(Self {
+            program,
+            instances: HashMap::new(),
+            next_id: 1,
+            dispatcher: Dispatcher::new(),
+            routes: HashMap::new(),
+            route_seq: 0,
+            prints: Vec::new(),
+            now: 0,
+            rng: 1,
+            id_counter: 0,
+            id_timestamp: 0,
+            timers: Vec::new(),
+            joins: HashMap::new(),
+            next_join: 1,
+            clock_zone: builtin::process_zone(),
+            clock_script: None,
+            clock_replies: Vec::new(),
+            crypto_rng: 0x00c0_ffee,
+            argv: Vec::new(),
+            env: std::env::vars().collect(),
+            exit_code: None,
+            suppress_result: false,
+            hub: IoHub::new(),
+            pending_release: Vec::new(),
+            pending_init: Vec::new(),
+            pending_dynamic: Vec::new(),
+            module_fixtures: HashMap::new(),
+            space_root: None,
+        })
+    }
+
     pub fn root_id(&self) -> ActorId {
-        ActorId(1)
+        self.space_root.unwrap_or(ActorId(1))
     }
 
     pub fn field(&self, id: ActorId, name: &str) -> Option<&Json> {
@@ -795,6 +1101,8 @@ impl World {
             pending_release: Vec::new(),
             pending_init: Vec::new(),
             pending_dynamic: Vec::new(),
+            module_fixtures: HashMap::new(),
+            space_root: None,
         })
     }
 
@@ -2947,6 +3255,95 @@ fn check_test_scenes(program: &Program) -> Result<(), Error> {
         check_test_scene_use(program, scene)?;
     }
     Ok(())
+}
+
+struct FixtureBinding {
+    parameter: String,
+    fixture: String,
+    scope: String,
+}
+
+fn fixture_plan(program: &Program, scene: &Scene) -> Result<Vec<FixtureBinding>, Error> {
+    let uses = use_names(scene);
+    if uses.is_empty() {
+        if !scene.parameters.is_empty() {
+            return Err(Error::new(format!(
+                "test scene {} has parameters but no Use fixtures",
+                scene.name
+            )));
+        }
+        return Ok(Vec::new());
+    }
+    let mut bound_params: HashSet<&str> = HashSet::new();
+    let mut plan = Vec::new();
+    for use_name in &uses {
+        let fixture = program
+            .component(use_name)
+            .ok_or_else(|| Error::new(format!("unknown fixture {use_name}")))?;
+        if !fixture.metadata.contains_key("Fixture") {
+            return Err(Error::new(format!("{use_name} is not a Fixture")));
+        }
+        let candidates: Vec<_> = scene
+            .parameters
+            .iter()
+            .filter(|parameter| {
+                parameter_binds_fixture(program, parameter, fixture)
+                    && !bound_params.contains(parameter.name.as_str())
+            })
+            .collect();
+        let parameter = match candidates.as_slice() {
+            [parameter] => *parameter,
+            [] => {
+                return Err(Error::new(format!(
+                    "test scene {} has no parameter for fixture {use_name}",
+                    scene.name
+                )));
+            }
+            many => many
+                .iter()
+                .find(|parameter| parameter.name == fixture.name)
+                .copied()
+                .ok_or_else(|| {
+                    Error::new(format!(
+                        "test scene {} fixture {use_name} matches more than one parameter",
+                        scene.name
+                    ))
+                })?,
+        };
+        bound_params.insert(parameter.name.as_str());
+        let scope = fixture_scope(fixture).unwrap_or("Space").to_string();
+        plan.push(FixtureBinding {
+            parameter: parameter.name.clone(),
+            fixture: fixture.name.clone(),
+            scope,
+        });
+    }
+    for parameter in &scene.parameters {
+        if !bound_params.contains(parameter.name.as_str()) {
+            return Err(Error::new(format!(
+                "test scene {} parameter {} is not bound by Use",
+                scene.name, parameter.name
+            )));
+        }
+    }
+    Ok(plan)
+}
+
+fn scene_timeout_ms(scene: &Scene) -> u64 {
+    scene
+        .metadata
+        .get("Timeout")
+        .and_then(|value| value.get("ms"))
+        .and_then(Json::as_u64)
+        .unwrap_or(DEFAULT_TEST_TIMEOUT_MS)
+}
+
+fn completion_ok(value: Option<&Json>) -> bool {
+    match value {
+        None | Some(Json::Null) => true,
+        Some(Json::Object(map)) => map.get("ok") != Some(&Json::Bool(false)),
+        Some(_) => true,
+    }
 }
 
 fn check_test_scene_use(program: &Program, scene: &crate::ast::Scene) -> Result<(), Error> {
