@@ -32,4 +32,18 @@ fn runtime_package_is_publishable() {
         cargo.contains("publish = true"),
         "kith-runtime must be publishable to crates.io"
     );
+    for dep in ["uffda-heap", "uffda-runtime"] {
+        let line = cargo
+            .lines()
+            .find(|line| line.contains(dep))
+            .unwrap_or_else(|| panic!("{dep} dependency line missing"));
+        assert!(
+            line.contains("version = \"0.11.0\""),
+            "{dep} must declare crates.io version 0.11.0 for publish: {line}"
+        );
+        assert!(
+            line.contains("tag = \"0.11.0\""),
+            "{dep} must keep Uffda release tag 0.11.0: {line}"
+        );
+    }
 }
