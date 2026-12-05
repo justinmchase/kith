@@ -89,7 +89,7 @@ rule ParameterList =
   -> (coalesce p { kind: "end" })
 ;
 
-# `[Name]` / `[Name arg…]` before a component or contract.
+# `[Name]` / `[Name arg…]` before a component, contract, or scene.
 rule AttributeArgument = e:Expression -> e;
 
 rule Attribute =
@@ -258,8 +258,8 @@ rule MessageSeq =
 ;
 
 rule Complete =
-  "complete" e:MessageSeq ";"
-  -> { kind: "complete", message: e }
+  "complete" e:MessageSeq? ";"
+  -> { kind: "complete", message: (coalesce e null) }
 ;
 
 rule ExprStmt =
@@ -587,6 +587,19 @@ rule ConstructionArgs =
   -> (coalesce a [])
 ;
 
+# Port fill from an existing binding: `ping = ping` (no construct parens).
+rule NamedBinding =
+  k:Identifier "=" b:Identifier not "(" not "{" ";"?
+  -> {
+    kind: "instance",
+    component: "",
+    key: k,
+    binding: b,
+    args: [],
+    children: []
+  }
+;
+
 rule NamedChild =
   k:Identifier "=" n:Identifier a:ConstructionArgs b:InstanceBody? ";"?
   -> {
@@ -595,6 +608,16 @@ rule NamedChild =
     key: k,
     args: a,
     children: (coalesce b [])
+  }
+;
+
+# Place an existing instance and fill its ports: `go { … }` (no construct parens).
+rule UnnamedPlace =
+  n:Identifier not "(" b:InstanceBody ";"?
+  -> {
+    kind: "place",
+    name: n,
+    children: b
   }
 ;
 
@@ -610,7 +633,9 @@ rule UnnamedChild =
 ;
 
 rule ChildConstruction =
+  | NamedBinding
   | NamedChild
+  | UnnamedPlace
   | UnnamedChild
 ;
 
@@ -627,25 +652,65 @@ rule Construction =
   }
 ;
 
-rule SceneBody =
-  "scene" n:Identifier "{" r:Construction "}"
-  -> { kind: "scene", name: n, root: r }
+rule PlaceRoot =
+  n:Identifier not "(" b:InstanceBody ";"?
+  -> {
+    kind: "place",
+    name: n,
+    children: b
+  }
+;
+
+rule SceneRoot =
+  | PlaceRoot
+  | Construction
+;
+
+rule SceneParam =
+  n:Identifier ":" t:Identifier
+  -> { name: n, type: t }
+;
+
+rule SceneParamTail = ","? p:SceneParam -> p;
+
+rule SceneParams =
+  "(" first:SceneParam rest:SceneParamTail* ","? ")"
+  -> (flat [[first] (flat rest)])
+;
+
+rule SceneDeclaration =
+  "scene" n:Identifier p:SceneParams? "{" r:SceneRoot "}"
+  -> {
+    kind: "scene",
+    name: n,
+    parameters: (coalesce p []),
+    root: r,
+    attributes: []
+  }
 ;
 
 rule ExportedScene =
-  "export" s:SceneBody
+  attrs:AttributeList?
+  "export" s:SceneDeclaration
   -> {
     exports: [{ kind: "export", name: s.name }],
     decorators: [],
     contracts: [],
     components: [],
-    scenes: [s]
+    scenes: [{ ...s, attributes: (coalesce attrs []) }]
   }
 ;
 
 rule BareScene =
-  s:SceneBody
-  -> { exports: [], decorators: [], contracts: [], components: [], scenes: [s] }
+  attrs:AttributeList?
+  s:SceneDeclaration
+  -> {
+    exports: [],
+    decorators: [],
+    contracts: [],
+    components: [],
+    scenes: [{ ...s, attributes: (coalesce attrs []) }]
+  }
 ;
 
 rule ScenePart =

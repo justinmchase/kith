@@ -250,11 +250,13 @@ export scene Main {
   is the switch. A child capability (MockShip, a scene-filled `Http`) MAY
   still take a request down and `send up` later. See
   [runtime](./runtime.spec.md#host-io).
-- `complete V` finishes this instance as a work item. It MUST send `V` up
-  (the same route as `send up`) unless this instance is the root, and MUST
-  mark the instance complete. Completing the root marks it done and does
-  not send up. `complete` is a terminal: see
-  [terminal statements](#terminal-statements).
+- `complete V` finishes this instance as a work item. `V` MAY be omitted;
+  an omitted payload is null. It MUST send `V` up (the same route as
+  `send up`) unless this instance is the root, and MUST mark the instance
+  complete. Completing the root marks it done and does not send up.
+  `complete` is a terminal: see [terminal statements](#terminal-statements).
+  For `kith test` pass/fail when the root completes with a missing or null
+  payload, see [testing](./testing.spec.md#running-a-space-and-passfail).
 - `complete` MUST NOT change machine state. The instance stays in the state
   that ran `complete` (Shipping, Start, …). There is no `Completed` state.
   Complete is a flag, not a `goto`.

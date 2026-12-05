@@ -14,10 +14,10 @@ mod store;
 mod stream;
 mod time;
 
-use crate::ast::{Component, Field, Program, State};
+use crate::ast::{Component, Decorator, Field, Program, State};
 use crate::doc::{self, Doc};
 use crate::error::Error;
-use serde_json::Value as Json;
+use serde_json::{json, Value as Json};
 use std::collections::HashMap;
 use uffda_runtime::codec::data::DataDocument;
 use uffda_runtime::resolver::Resolver;
@@ -134,6 +134,8 @@ pub fn bind(program: &mut Program, specifier: &str, names: &[String]) -> Result<
         } else if component_names(specifier).contains(&name.as_str()) {
             program.components.push(host_component(name));
             program.host_kinds.push(name.clone());
+        } else if let Some(decorator) = test_decorator(specifier, name) {
+            program.decorators.push(decorator);
         } else {
             return Err(Error::new(format!("{name} is not exported by {specifier}")));
         }
@@ -281,6 +283,7 @@ fn install(resolver: &mut Resolver) -> Result<(), Error> {
         ("kith:random", EMPTY),
         ("kith:store", EMPTY),
         ("kith:mock", EMPTY),
+        ("kith:test", EMPTY),
     ] {
         let url = Url::parse(specifier).map_err(|error| Error::new(error.to_string()))?;
         resolver.insert_declaration_codec_source(url, source);
@@ -303,6 +306,86 @@ fn component_names(specifier: &str) -> &'static [&'static str] {
         "kith:mock" => &["Mock"],
         _ => &[],
     }
+}
+
+fn test_decorator(specifier: &str, name: &str) -> Option<Decorator> {
+    if specifier != "kith:test" {
+        return None;
+    }
+    let end = json!({"kind": "end"});
+    let any = json!({"kind": "any"});
+    let string_type = json!({"kind": "type", "type": "string"});
+    let number_type = json!({"kind": "type", "type": "number"});
+    let (pattern, expression) = match name {
+        "Test" => (end, meta_object(&[("kind", string_expr("test"))])),
+        "Only" => (end, meta_object(&[("kind", string_expr("only"))])),
+        "Fixture" => (end, meta_object(&[("kind", string_expr("fixture"))])),
+        "Skip" => (
+            variable_pattern("reason", string_type),
+            meta_object(&[
+                ("kind", string_expr("skip")),
+                ("reason", reference_expr("reason")),
+            ]),
+        ),
+        "Timeout" => (
+            variable_pattern("ms", number_type),
+            meta_object(&[
+                ("kind", string_expr("timeout")),
+                ("ms", reference_expr("ms")),
+            ]),
+        ),
+        "Category" => (
+            variable_pattern("values", any.clone()),
+            meta_object(&[
+                ("kind", string_expr("category")),
+                ("values", reference_expr("values")),
+            ]),
+        ),
+        "Scope" => (
+            variable_pattern("scope", any.clone()),
+            meta_object(&[
+                ("kind", string_expr("scope")),
+                ("scope", reference_expr("scope")),
+            ]),
+        ),
+        "Use" => (
+            variable_pattern("names", any),
+            meta_object(&[
+                ("kind", string_expr("use")),
+                ("names", reference_expr("names")),
+            ]),
+        ),
+        _ => return None,
+    };
+    Some(Decorator {
+        kind: "decorator".into(),
+        name: name.into(),
+        pattern,
+        expression,
+    })
+}
+
+fn variable_pattern(name: &str, pattern: Json) -> Json {
+    json!({"kind": "variable", "name": name, "pattern": pattern})
+}
+
+fn string_expr(value: &str) -> Json {
+    json!({"kind": "string", "values": [value]})
+}
+
+fn reference_expr(name: &str) -> Json {
+    json!({"kind": "reference", "name": name})
+}
+
+fn meta_object(entries: &[(&str, Json)]) -> Json {
+    json!({
+        "kind": "object",
+        "keys": entries.iter().map(|(name, expression)| json!({
+            "kind": "objectKey",
+            "name": name,
+            "expression": expression,
+        })).collect::<Vec<_>>()
+    })
 }
 
 fn host_component(name: &str) -> Component {
@@ -397,6 +480,9 @@ mod tests {
         assert!(resolver.load_path(&url).is_err());
         assert!(resolver
             .load_declaration(&Url::parse("kith:net").unwrap())
+            .is_ok());
+        assert!(resolver
+            .load_declaration(&Url::parse("kith:test").unwrap())
             .is_ok());
         assert!(resolver
             .load_declaration(&Url::parse("kith:dns").unwrap())

@@ -265,8 +265,9 @@ export scene Main {
     assert_eq!(done.route, ["up", "down", "self"]);
     assert!(matches!(
         done.body.last(),
-        Some(kith::ast::Statement::Complete { message })
-            if message["kind"] == "object"
+        Some(kith::ast::Statement::Complete {
+            message: Some(message)
+        }) if message["kind"] == "object"
     ));
     let validate = program.component("ValidateOrder").expect("ValidateOrder");
     let last = validate.states[0].handlers.last().expect("else");
@@ -790,4 +791,67 @@ export scene Main {
     assert_eq!(ping.attributes.len(), 1);
     assert_eq!(ping.attributes[0].name, "Tag");
     assert_eq!(ping.attributes[0].args.len(), 1);
+}
+
+#[test]
+// req:testing-003
+fn test_scene_parameters_and_place_parse() {
+    let source = r#"
+export DriveGo;
+export Box;
+export Ping;
+export PingReplies;
+
+component DriveGo {
+  sut: Box;
+  start {
+    on any {}
+  }
+}
+
+component Box {
+  ping: Ping;
+  start {
+    on any {}
+  }
+}
+
+component Ping {
+  start {
+    on any {}
+  }
+}
+
+scene PingReplies(go: DriveGo, ping: Ping) {
+  go {
+    sut = Box() {
+      ping = ping;
+    }
+  }
+}
+"#;
+    let program = parse_source(source).expect("parse params/place");
+    let scene = program.scene("PingReplies").expect("PingReplies");
+    assert_eq!(scene.parameters.len(), 2);
+    assert_eq!(scene.parameters[0].name, "go");
+    assert_eq!(scene.parameters[0].type_name, "DriveGo");
+    assert_eq!(scene.parameters[1].name, "ping");
+    assert_eq!(scene.parameters[1].type_name, "Ping");
+    assert_eq!(scene.root.kind, "place");
+    assert_eq!(scene.root.name.as_deref(), Some("go"));
+    assert!(scene.root.component.is_empty());
+    let box_child = scene
+        .root
+        .children
+        .iter()
+        .find(|child| child.key.as_deref() == Some("sut"))
+        .expect("sut");
+    assert_eq!(box_child.component, "Box");
+    let ping_bind = box_child
+        .children
+        .iter()
+        .find(|child| child.key.as_deref() == Some("ping"))
+        .expect("ping bind");
+    assert_eq!(ping_bind.binding.as_deref(), Some("ping"));
+    assert!(ping_bind.component.is_empty());
 }

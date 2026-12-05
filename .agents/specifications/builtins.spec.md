@@ -11,8 +11,9 @@ Delayed sends stay in [timers](./timers.spec.md). Terms are defined in the
 [edges](./edges.spec.md). `kith:random` is defined in
 [random](./random.spec.md). `kith:store` is defined in
 [persistence](./persistence.spec.md). `kith:mock` is defined in
-[contracts](./contracts.spec.md#the-mock). The host MUST register those
-three modules with the same rule as the modules this chapter defines.
+[contracts](./contracts.spec.md#the-mock). `kith:test` is defined in
+[testing](./testing.spec.md#builtin-kithtest). The host MUST register those
+modules with the same rule as the modules this chapter defines.
 
 ## Conventions
 
@@ -40,8 +41,12 @@ capitals.
   `:` and is neither `kith:` nor a relative path MUST fail as an unsupported
   import specifier.
 - The names after the specifier are the exports to bind. A missing export
-  MUST fail resolution. A name that collides with a component,
-  scene, function, or rule already in that file MUST fail resolution.
+  MUST fail resolution. A name that collides with a component, contract,
+  decorator, scene, function, or rule already in that file MUST fail
+  resolution.
+- A built-in module MAY export decorators. Binding a decorator name adds it
+  to the program's decorator list, the same way a relative import of a
+  decorator does.
 - `kith parse` MUST NOT load the imported module. `kith check` and `kith run`
   MUST.
 - A relative import of a name this module re-exported MUST bind that same

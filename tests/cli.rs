@@ -161,3 +161,109 @@ fn check_http_health() {
 fn stderr(output: &std::process::Output) -> String {
     String::from_utf8_lossy(&output.stderr).into_owned()
 }
+
+#[test]
+// req:testing-001 req:cli-001
+fn test_discovers_and_runs_a_parameter_free_test_scene() {
+    let dir = std::env::temp_dir().join(format!("kith-cli-test-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("suite.kith");
+    std::fs::write(
+        &path,
+        r#"
+import "kith:test" Test;
+
+export Main;
+export Passes;
+export Box;
+
+component Box {
+  start {
+    on init {
+      complete { ok: true };
+    }
+  }
+}
+
+[Test]
+export scene Passes {
+  Box()
+}
+
+export scene Main {
+  Box()
+}
+"#,
+    )
+    .unwrap();
+    let output = run(&["test", path.to_str().unwrap()]);
+    assert!(output.status.success(), "{}", stderr(&output));
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(stdout.contains("ok Passes"), "{stdout}");
+    assert!(
+        stdout.trim_end().ends_with("\nok") || stdout.trim_end().ends_with("ok"),
+        "{stdout}"
+    );
+}
+
+#[test]
+// req:testing-001
+fn test_category_filters_or_and_complete_without_payload_passes() {
+    let dir = std::env::temp_dir().join(format!("kith-cli-cat-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("suite.kith");
+    std::fs::write(
+        &path,
+        r#"
+import "kith:test" Test Category;
+
+export Main;
+export UnitCase;
+export IntegrationCase;
+export Box;
+
+component Box {
+  start {
+    on init {
+      complete;
+    }
+  }
+}
+
+[Test]
+[Category @Unit]
+export scene UnitCase {
+  Box()
+}
+
+[Test]
+[Category @Integration]
+export scene IntegrationCase {
+  Box()
+}
+
+export scene Main {
+  Box()
+}
+"#,
+    )
+    .unwrap();
+    let unit = run(&["test", path.to_str().unwrap(), "--category", "@Unit"]);
+    assert!(unit.status.success(), "{}", stderr(&unit));
+    let stdout = String::from_utf8_lossy(&unit.stdout);
+    assert!(stdout.contains("ok UnitCase"), "{stdout}");
+    assert!(!stdout.contains("IntegrationCase"), "{stdout}");
+
+    let either = run(&[
+        "test",
+        path.to_str().unwrap(),
+        "--category",
+        "Unit",
+        "--category",
+        "Integration",
+    ]);
+    assert!(either.status.success(), "{}", stderr(&either));
+    let stdout = String::from_utf8_lossy(&either.stdout);
+    assert!(stdout.contains("ok UnitCase"), "{stdout}");
+    assert!(stdout.contains("ok IntegrationCase"), "{stdout}");
+}

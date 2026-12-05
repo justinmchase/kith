@@ -37,8 +37,14 @@ capitals.
   as Uffda's packages are.
 - **Root**: the instance that has no parent. A running program has one root:
   the top-level component instance of its exported scene.
-- **Scene**: a named instance tree that constructs component kinds, fills
-  ports, and may add unnamed children.
+- **Scene**: a named entry tree that constructs component kinds, places
+  supplied instances, fills ports, and may add unnamed children. An app or a
+  test space is one scene. [Scenes](./scenes.spec.md) and
+  [testing](./testing.spec.md) define parameters and test scenes.
+- **Scene parameter**: a named instance slot on a scene (`name: Kind`) filled
+  by an external binder such as `kith test`.
+- **Place**: using an existing instance as a tree node (`name { … }`), not
+  constructing a kind (`Kind()`).
 - **Port**: a typed named slot on a component for one child
   (`name: Kind;`). `Kind` is a component or a
   [contract](./contracts.spec.md). The scene fills it.
@@ -49,13 +55,17 @@ capitals.
   its states. [Contracts](./contracts.spec.md) define the claim, the runtime
   check, and `Mock`.
 - **Decorator**: a named declaration that produces a value when applied to a
-  component or contract through an attribute. Its name is not an ordinary
-  reference. [Decorators](./decorators.spec.md) define declaration, attributes,
-  and metadata.
-- **Attribute**: a `[Name]` or `[Name arg…]` prefix on a component or contract
-  that applies a decorator.
+  component, contract, or scene through an attribute. Its name is not an
+  ordinary reference. [Decorators](./decorators.spec.md) define declaration,
+  attributes, and metadata.
+- **Attribute**: a `[Name]` or `[Name arg…]` prefix on a component, contract,
+  or scene that applies a decorator.
 - **Metadata**: the object of applied decorator return values on one
   declaration, keyed by decorator name.
+- **Test scene**: a scene with `Test` metadata. [Testing](./testing.spec.md)
+  defines discovery and `kith test`.
+- **Fixture**: a component with `Fixture` metadata, supplied to test scenes
+  through `[Use]` and scene parameters.
 
 ## Uffda
 
