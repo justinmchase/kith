@@ -4261,3 +4261,104 @@ export scene Main {
         "{err}"
     );
 }
+
+#[test]
+// req:testing-004
+fn fixture_runner_shares_module_and_isolates_space() {
+    let source = r#"
+import "kith:test" Test Fixture Scope Use;
+
+export Main;
+export PingDouble;
+export DriveGo;
+export One;
+export Two;
+
+[Fixture]
+[Scope @Module]
+component PingDouble {
+  field hits: number = 0;
+  start {
+    on down @Hit {
+      hits -> (add hits 1);
+      send up @Hit hits;
+    }
+  }
+}
+
+[Fixture]
+[Scope @Space]
+component DriveGo {
+  field seen: number = 0;
+  sut: Box;
+  start {
+    on init {
+      send to sut @Hit;
+    }
+    on up @Hit n:number {
+      seen -> n;
+      complete { ok: true, hits: n };
+    }
+  }
+}
+
+component Box {
+  ping: PingDouble;
+  start {
+    on down @Hit {
+      send to ping @Hit;
+    }
+    on up @Hit n:number {
+      send up @Hit n;
+    }
+  }
+}
+
+[Test]
+[Use DriveGo PingDouble]
+export scene One(go: DriveGo, ping: PingDouble) {
+  go {
+    sut = Box() {
+      ping = ping;
+    }
+  }
+}
+
+[Test]
+[Use DriveGo PingDouble]
+export scene Two(go: DriveGo, ping: PingDouble) {
+  go {
+    sut = Box() {
+      ping = ping;
+    }
+  }
+}
+
+export scene Main {
+  Box() {
+    ping = PingDouble();
+  }
+}
+"#;
+    let mut world = World::test_host(parse_program(source)).expect("host");
+    world.run_test_space("One").expect("space One");
+    world.finish_test_space(5_000).expect("One passes");
+    world.run_test_space("Two").expect("space Two");
+    let root = world.root_id();
+    // Drain without teardown so we can read the completion payload.
+    loop {
+        world.run_until_idle().unwrap();
+        if world.completed(root) {
+            break;
+        }
+        if !world.fire_next_timer().unwrap() {
+            break;
+        }
+    }
+    assert_eq!(
+        world.completion(root),
+        Some(&json!({ "ok": true, "hits": 2.0 })),
+        "module-scoped PingDouble must accumulate across spaces"
+    );
+    world.finish_test_space(5_000).expect("Two passes");
+}

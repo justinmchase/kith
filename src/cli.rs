@@ -192,26 +192,22 @@ fn run_tests(
     name: Option<&str>,
     categories: &[String],
 ) -> Result<RunResult, Error> {
-    let prepared = World::prepare(program)?;
-    let (selected, skipped) = prepared.select_test_scenes(name, categories);
+    let mut world = World::test_host(program)?;
+    let (selected, skipped) = world.select_tests(name, categories);
     let mut lines = Vec::new();
     let mut failed = 0u32;
     for (scene, reason) in &skipped {
-        lines.push(format!("skip {} ({reason})", scene.name));
+        lines.push(format!("skip {scene} ({reason})"));
     }
     if selected.is_empty() && skipped.is_empty() {
         return Err(Error::new("no test scenes selected"));
     }
-    for scene in selected {
-        if !scene.parameters.is_empty() || scene.metadata.contains_key("Use") {
-            lines.push(format!("skip {} (fixture runner pending)", scene.name));
-            continue;
-        }
-        match run_one_test(&prepared, &scene.name) {
-            Ok(()) => lines.push(format!("ok {}", scene.name)),
+    for scene_name in &selected {
+        match run_one_test(&mut world, scene_name) {
+            Ok(()) => lines.push(format!("ok {scene_name}")),
             Err(error) => {
                 failed += 1;
-                lines.push(format!("fail {} ({})", scene.name, error.message));
+                lines.push(format!("fail {scene_name} ({})", error.message));
             }
         }
     }
@@ -227,24 +223,10 @@ fn run_tests(
     })
 }
 
-fn run_one_test(program: &Program, scene_name: &str) -> Result<(), Error> {
-    let mut world = World::start_scene(program.clone(), scene_name)?;
-    finish(&mut world)?;
-    if !world.completed(world.root_id()) {
-        return Err(Error::new("test did not complete"));
-    }
-    if !completion_ok(world.completion(world.root_id())) {
-        return Err(Error::new("complete { ok: false }"));
-    }
-    Ok(())
-}
-
-fn completion_ok(value: Option<&Json>) -> bool {
-    match value {
-        None | Some(Json::Null) => true,
-        Some(Json::Object(map)) => map.get("ok") != Some(&Json::Bool(false)),
-        Some(_) => true,
-    }
+fn run_one_test(world: &mut World, scene_name: &str) -> Result<(), Error> {
+    let timeout = world.test_timeout_ms(scene_name)?;
+    world.run_test_space(scene_name)?;
+    world.finish_test_space(timeout)
 }
 
 /// JSON when the text is JSON. A data codec record otherwise, so a symbol

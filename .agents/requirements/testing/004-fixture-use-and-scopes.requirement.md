@@ -25,5 +25,4 @@ Expected behavior:
 
 Postconditions:
 
-- Tests: `tests/interpreter.rs` (full runner behavior MAY land in a follow-up
-  if the CLI slice is still thin; check rules MUST land with this requirement).
+- Tests: `tests/interpreter.rs`, `tests/cli.rs`.

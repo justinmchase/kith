@@ -267,3 +267,96 @@ export scene Main {
     assert!(stdout.contains("ok UnitCase"), "{stdout}");
     assert!(stdout.contains("ok IntegrationCase"), "{stdout}");
 }
+
+#[test]
+// req:testing-004
+fn test_runs_fixture_use_scenes() {
+    let dir = std::env::temp_dir().join(format!("kith-cli-fix-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("suite.kith");
+    std::fs::write(
+        &path,
+        r#"
+import "kith:test" Test Fixture Scope Use;
+
+export Main;
+export PingDouble;
+export DriveGo;
+export One;
+export Two;
+
+[Fixture]
+[Scope @Module]
+component PingDouble {
+  field hits: number = 0;
+  start {
+    on down @Hit {
+      hits -> (add hits 1);
+      send up @Hit hits;
+    }
+  }
+}
+
+[Fixture]
+[Scope @Space]
+component DriveGo {
+  field seen: number = 0;
+  sut: Box;
+  start {
+    on init {
+      send to sut @Hit;
+    }
+    on up @Hit n:number {
+      seen -> n;
+      complete { ok: true, hits: n };
+    }
+  }
+}
+
+component Box {
+  ping: PingDouble;
+  start {
+    on down @Hit {
+      send to ping @Hit;
+    }
+    on up @Hit n:number {
+      send up @Hit n;
+    }
+  }
+}
+
+[Test]
+[Use DriveGo PingDouble]
+export scene One(go: DriveGo, ping: PingDouble) {
+  go {
+    sut = Box() {
+      ping = ping;
+    }
+  }
+}
+
+[Test]
+[Use DriveGo PingDouble]
+export scene Two(go: DriveGo, ping: PingDouble) {
+  go {
+    sut = Box() {
+      ping = ping;
+    }
+  }
+}
+
+export scene Main {
+  Box() {
+    ping = PingDouble();
+  }
+}
+"#,
+    )
+    .unwrap();
+    let output = run(&["test", path.to_str().unwrap()]);
+    assert!(output.status.success(), "{}", stderr(&output));
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(stdout.contains("ok One"), "{stdout}");
+    assert!(stdout.contains("ok Two"), "{stdout}");
+    assert!(!stdout.contains("pending"), "{stdout}");
+}
