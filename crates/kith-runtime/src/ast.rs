@@ -9,6 +9,8 @@ pub struct Program {
     #[serde(default)]
     pub exports: Vec<Export>,
     #[serde(default)]
+    pub decorators: Vec<Decorator>,
+    #[serde(default)]
     pub contracts: Vec<Contract>,
     #[serde(default)]
     pub components: Vec<Component>,
@@ -23,6 +25,23 @@ pub struct Program {
     /// Component kinds whose instances are host drivers.
     #[serde(default)]
     pub host_kinds: Vec<String>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct Decorator {
+    pub kind: String,
+    pub name: String,
+    /// Uffda pattern for the attribute arguments. End means no arguments.
+    pub pattern: Json,
+    pub expression: Json,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct Attribute {
+    pub kind: String,
+    pub name: String,
+    #[serde(default)]
+    pub args: Vec<Json>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
@@ -45,6 +64,11 @@ pub struct Contract {
     pub name: String,
     #[serde(default)]
     pub phases: Vec<Phase>,
+    #[serde(default)]
+    pub attributes: Vec<Attribute>,
+    /// Filled by check: each applied decorator's return value, keyed by name.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub metadata: std::collections::BTreeMap<String, Json>,
 }
 
 /// One state of a contract's protocol machine. A claimant's machine must
@@ -80,6 +104,11 @@ pub struct Component {
     #[serde(default)]
     pub ports: Vec<Port>,
     pub states: Vec<State>,
+    #[serde(default)]
+    pub attributes: Vec<Attribute>,
+    /// Filled by check: each applied decorator's return value, keyed by name.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub metadata: std::collections::BTreeMap<String, Json>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
@@ -234,6 +263,12 @@ impl Program {
 
     pub fn contract(&self, name: &str) -> Option<&Contract> {
         self.contracts.iter().find(|contract| contract.name == name)
+    }
+
+    pub fn decorator(&self, name: &str) -> Option<&Decorator> {
+        self.decorators
+            .iter()
+            .find(|decorator| decorator.name == name)
     }
 
     pub fn kind(&self, name: &str) -> Option<Kind<'_>> {

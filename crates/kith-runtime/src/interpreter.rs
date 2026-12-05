@@ -1,11 +1,13 @@
-use crate::ast::{Component, ConstructArg, Contract, Field, Instance, Program, Statement};
+use crate::ast::{
+    Attribute, Component, ConstructArg, Contract, Decorator, Field, Instance, Program, Statement,
+};
 use crate::builtin::{self, Driver};
 use crate::dispatch::{ActorId, Dispatcher, Message};
 use crate::doc::{self, Doc};
 use crate::error::Error;
-use crate::host::{evaluate_document, match_document, match_field_document};
+use crate::host::{self, evaluate_document, match_document, match_field_document};
 use serde_json::{json, Value as Json};
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Route {
@@ -143,6 +145,18 @@ impl Drop for World {
 
 impl World {
     pub fn check(program: &Program) -> Result<(), Error> {
+        Self::prepare(program.clone()).map(|_| ())
+    }
+
+    /// Applies decorator metadata, then checks the program. The returned tree
+    /// carries `metadata` on every decorated component and contract.
+    pub fn prepare(mut program: Program) -> Result<Program, Error> {
+        apply_decorators(&mut program)?;
+        Self::check_structure(&program)?;
+        Ok(program)
+    }
+
+    fn check_structure(program: &Program) -> Result<(), Error> {
         if program.kind != "program" {
             return Err(Error::new("expected a program tree"));
         }
@@ -186,7 +200,7 @@ impl World {
     }
 
     fn open(program: Program, now: u64, rng: u64) -> Result<Self, Error> {
-        Self::check(&program)?;
+        let program = Self::prepare(program)?;
         let scene = program.unique_exported_scene().map_err(Error::new)?.clone();
         let mut world = Self {
             program,
@@ -2812,6 +2826,169 @@ fn check_routes(component: &crate::ast::Component) -> Result<(), Error> {
         }
     }
     Ok(())
+}
+
+fn apply_decorators(program: &mut Program) -> Result<(), Error> {
+    check_decorator_names(program)?;
+    for index in 0..program.components.len() {
+        let subject = component_subject(&program.components[index]);
+        let attributes = program.components[index].attributes.clone();
+        let metadata = invoke_attributes(program, &attributes, subject)?;
+        program.components[index].metadata = metadata;
+    }
+    for index in 0..program.contracts.len() {
+        let subject = contract_subject(&program.contracts[index]);
+        let attributes = program.contracts[index].attributes.clone();
+        let metadata = invoke_attributes(program, &attributes, subject)?;
+        program.contracts[index].metadata = metadata;
+    }
+    Ok(())
+}
+
+fn check_decorator_names(program: &Program) -> Result<(), Error> {
+    let mut names = HashSet::new();
+    for decorator in &program.decorators {
+        if !names.insert(decorator.name.as_str()) {
+            return Err(Error::new(format!(
+                "duplicate decorator {}",
+                decorator.name
+            )));
+        }
+        if occupied_non_decorator(program, &decorator.name).is_some() {
+            return Err(Error::new(format!(
+                "{} collides with a {}",
+                decorator.name,
+                occupied_non_decorator(program, &decorator.name).unwrap()
+            )));
+        }
+    }
+    for component in &program.components {
+        if program.decorator(&component.name).is_some() {
+            return Err(Error::new(format!(
+                "{} collides with a decorator",
+                component.name
+            )));
+        }
+    }
+    for contract in &program.contracts {
+        if program.decorator(&contract.name).is_some() {
+            return Err(Error::new(format!(
+                "{} collides with a decorator",
+                contract.name
+            )));
+        }
+    }
+    for scene in &program.scenes {
+        if program.decorator(&scene.name).is_some() {
+            return Err(Error::new(format!(
+                "{} collides with a decorator",
+                scene.name
+            )));
+        }
+    }
+    Ok(())
+}
+
+fn occupied_non_decorator(program: &Program, name: &str) -> Option<&'static str> {
+    if program.component(name).is_some() {
+        return Some("component");
+    }
+    if program.contract(name).is_some() {
+        return Some("contract");
+    }
+    if program.scene(name).is_some() {
+        return Some("scene");
+    }
+    if program.functions.iter().any(|item| item == name) {
+        return Some("function");
+    }
+    if program.rules.iter().any(|item| item == name) {
+        return Some("rule");
+    }
+    None
+}
+
+fn component_subject(component: &Component) -> Json {
+    json!({
+        "kind": component.kind,
+        "name": component.name,
+        "fulfills": component.fulfills,
+        "fields": component.fields,
+        "ports": component.ports,
+        "states": component.states,
+    })
+}
+
+fn contract_subject(contract: &Contract) -> Json {
+    json!({
+        "kind": contract.kind,
+        "name": contract.name,
+        "phases": contract.phases,
+    })
+}
+
+fn invoke_attributes(
+    program: &Program,
+    attributes: &[Attribute],
+    subject: Json,
+) -> Result<BTreeMap<String, Json>, Error> {
+    let mut metadata = BTreeMap::new();
+    let mut seen = HashSet::new();
+    for attribute in attributes {
+        if !seen.insert(attribute.name.as_str()) {
+            return Err(Error::new(format!(
+                "duplicate decorator {}",
+                attribute.name
+            )));
+        }
+        let Some(decorator) = program.decorator(&attribute.name) else {
+            return Err(Error::new(format!("unknown decorator {}", attribute.name)));
+        };
+        let value = invoke_decorator(decorator, &attribute.args, &subject)?;
+        metadata.insert(attribute.name.clone(), value);
+    }
+    Ok(metadata)
+}
+
+fn invoke_decorator(decorator: &Decorator, args: &[Json], subject: &Json) -> Result<Json, Error> {
+    let mut bindings = HashMap::new();
+    bindings.insert("this".to_string(), subject.clone());
+    let is_end = decorator.pattern.get("kind").and_then(Json::as_str) == Some("end");
+    if is_end {
+        if !args.is_empty() {
+            return Err(Error::new(format!(
+                "decorator {} takes no arguments",
+                decorator.name
+            )));
+        }
+    } else {
+        let mut values = Vec::with_capacity(args.len());
+        for arg in args {
+            values.push(host::evaluate(arg, &HashMap::new())?);
+        }
+        let message = arg_message(&decorator.pattern, values)?;
+        let Some(matched) = match_document(&decorator.pattern, &message)? else {
+            return Err(Error::new(format!(
+                "decorator {} arguments did not match",
+                decorator.name
+            )));
+        };
+        for (name, value) in matched {
+            bindings.insert(name, doc::to_json(&value)?);
+        }
+    }
+    host::evaluate(&decorator.expression, &bindings)
+}
+
+fn arg_message(pattern: &Json, values: Vec<Json>) -> Result<Doc, Error> {
+    let then = pattern.get("kind").and_then(Json::as_str) == Some("then");
+    if then || values.len() != 1 {
+        doc::from_json(&Json::Array(values))
+    } else if let Some(value) = values.into_iter().next() {
+        doc::from_json(&value)
+    } else {
+        Ok(doc::null())
+    }
 }
 
 fn check_contracts(program: &Program) -> Result<(), Error> {

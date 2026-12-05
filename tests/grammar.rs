@@ -737,3 +737,57 @@ export scene Main {{ NetPing(); }}
     parse_source(&NET_PING.replace("fulfills Ping", "fulfills Ping, Other"))
         .expect_err("source has no list of claims");
 }
+
+#[test]
+// req:decorators-001 req:decorators-002
+fn a_decorator_parses_and_attributes_attach() {
+    let source = r#"
+export Logged;
+export Tag;
+export Box;
+export Ping;
+export Main;
+
+decorator Logged = { kind: "logged" };
+decorator Tag<name: string> = { kind: "tag", name: name };
+
+[Logged]
+[Tag "net"]
+component Box {
+  start {
+    on any {}
+  }
+}
+
+[Tag "protocol"]
+contract Ping {
+  start Idle {
+    in @Ping host: string -> Idle;
+  }
+}
+
+export scene Main {
+  Box()
+}
+"#;
+    let program = parse_source(source).expect("parse decorators");
+    let logged = program.decorator("Logged").expect("Logged");
+    assert_eq!(logged.kind, "decorator");
+    assert_eq!(logged.pattern["kind"], "end");
+    let tag = program.decorator("Tag").expect("Tag");
+    assert_ne!(tag.pattern["kind"], "end");
+    assert!(program.exported_names().any(|name| name == "Logged"));
+    assert!(program.exported_names().any(|name| name == "Tag"));
+
+    let box_component = program.component("Box").expect("Box");
+    assert_eq!(box_component.attributes.len(), 2);
+    assert_eq!(box_component.attributes[0].name, "Logged");
+    assert!(box_component.attributes[0].args.is_empty());
+    assert_eq!(box_component.attributes[1].name, "Tag");
+    assert_eq!(box_component.attributes[1].args.len(), 1);
+
+    let ping = program.contract("Ping").expect("Ping");
+    assert_eq!(ping.attributes.len(), 1);
+    assert_eq!(ping.attributes[0].name, "Tag");
+    assert_eq!(ping.attributes[0].args.len(), 1);
+}
