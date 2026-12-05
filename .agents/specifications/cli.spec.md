@@ -60,9 +60,12 @@ The executable name MUST be `kith`. The initial surface MUST be:
   `Ping` and `7`. `run` MUST drain mailboxes and
   advance pending `send after` timers ([timers](./timers.spec.md)).
 - `test` MUST follow [testing](./testing.spec.md): load once, reflect
-  `Test` metadata, filter, run each space, exit nonzero if any failed.
-  `kith test app.kith` runs every non-skipped test scene. `kith test app.kith
-  Name` runs one scene. `--category` filters by `Category` metadata.
+  `Test` metadata, filter, run each space. Usage is
+  `kith test <file> [Name] [--category Category]…`. `kith test app.kith`
+  runs every non-skipped test scene. `kith test app.kith Name` runs one
+  scene. Each `--category` keeps scenes whose `Category` metadata includes
+  that label (any match). Exit 0 when every selected scene passed or was
+  skipped; nonzero if any failed.
 
 ## Distribution
 
@@ -113,8 +116,8 @@ language server.
 
 - **Selecting among several exported non-`Test` scenes** from the CLI
   (`kith run --scene`), if a later slice allows more than one app entry.
-- **Exit codes** aligned with Uffda (usage/execution 2, bad project 3) vs a
-  Kith-specific table. `test` SHOULD use 0 for all pass (including skipped),
-  nonzero when any failed.
+- **Exit codes** for `parse` / `check` / `compile` / `run` aligned with
+  Uffda (usage/execution 2, bad project 3) vs a Kith-specific table. `test`
+  exit codes are fixed in [testing](./testing.spec.md#running-a-space-and-passfail).
 - **Stdin / `-e` / `--json`.** Parse, compile, and run already use the data
   codec. JSON output flags MAY follow Uffda later.

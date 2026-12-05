@@ -305,7 +305,11 @@ pub enum Statement {
         after: Option<Json>,
     },
     #[serde(rename = "complete")]
-    Complete { message: Json },
+    Complete {
+        /// Omitted or null means no payload (a pass for `kith test` roots).
+        #[serde(default)]
+        message: Option<Json>,
+    },
     #[serde(rename = "expr")]
     Expr { expression: Json },
     #[serde(rename = "goto")]
@@ -378,10 +382,11 @@ impl Program {
 
     /// Discovery after prepare: Skip out, then Only narrowing, then optional
     /// name and category filters. Order follows source declaration order.
+    /// Category filters are OR: a scene matches if it includes any label.
     pub fn select_test_scenes(
         &self,
         name_filter: Option<&str>,
-        category_filter: Option<&str>,
+        category_filters: &[String],
     ) -> (Vec<&Scene>, Vec<(&Scene, String)>) {
         let tests: Vec<&Scene> = self.test_scenes();
         let mut skipped = Vec::new();
@@ -402,13 +407,23 @@ impl Program {
         if let Some(name) = name_filter {
             selected.retain(|scene| scene.name == name);
         }
-        if let Some(category) = category_filter {
-            let wanted = normalize_label(category);
-            selected.retain(|scene| category_values(scene).iter().any(|value| value == &wanted));
+        if !category_filters.is_empty() {
+            let wanted: Vec<String> = category_filters
+                .iter()
+                .map(|category| normalize_label(category))
+                .collect();
+            selected.retain(|scene| {
+                category_values(scene)
+                    .iter()
+                    .any(|value| wanted.iter().any(|label| label == value))
+            });
         }
         (selected, skipped)
     }
 }
+
+/// Default per-space drain deadline when a test scene omits `Timeout`.
+pub const DEFAULT_TEST_TIMEOUT_MS: u64 = 5000;
 
 fn skip_reason(scene: &Scene) -> Option<String> {
     let value = scene.metadata.get("Skip")?;

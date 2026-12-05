@@ -542,7 +542,7 @@ fn unreachable_children_are_destroyed_between_turns() {
                 item: None,
                 pattern: kind_eq("Done"),
                 body: vec![Statement::Complete {
-                    message: json!({"kind": "number", "value": 1}),
+                    message: Some(json!({"kind": "number", "value": 1})),
                 }],
             },
         ],

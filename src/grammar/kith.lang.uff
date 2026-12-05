@@ -258,8 +258,8 @@ rule MessageSeq =
 ;
 
 rule Complete =
-  "complete" e:MessageSeq ";"
-  -> { kind: "complete", message: e }
+  "complete" e:MessageSeq? ";"
+  -> { kind: "complete", message: (coalesce e null) }
 ;
 
 rule ExprStmt =

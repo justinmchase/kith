@@ -23,8 +23,8 @@ capitals.
   `[Use]` it.
 - **Scope**: the lifetime of a fixture: `@Space` (one instance per test
   scene), `@Module` (one instance per loaded program for that `kith test`
-  entry), or `@Run` (one instance per `kith test` process; for a later
-  multi-entry slice).
+  entry), or `@Run` (one instance per `kith test` process when the CLI
+  loads more than one entry).
 - **Scene parameter**: a named instance slot on a scene. The test runner binds
   fixture instances to parameters before the scene body runs.
 - **Place**: using an existing instance as a node in the scene tree
@@ -56,7 +56,7 @@ capitals.
 | `Test` | none | mark a scene as a test space |
 | `Skip` | `reason: string` | skip; report skipped with the reason |
 | `Only` | none | if any selected scene has `Only`, run only those |
-| `Timeout` | `ms: number` | per-space drain deadline; default MUST be defined by the runner (SHOULD be 5000) |
+| `Timeout` | `ms: number` | per-space drain deadline; when omitted the runner MUST use 5000 ms |
 | `Category` | one or more values; symbols preferred (`@Unit`) | classify; filter with `--category` |
 | `Fixture` | none | mark a component as a fixture |
 | `Scope` | one symbol: `@Space`, `@Module`, or `@Run` | fixture lifetime; default `@Space` when `Fixture` is present and `Scope` is omitted |
@@ -149,12 +149,14 @@ export scene PingReplies(go: DriveGo, ping: Ping) {
   (`ping { … }` MUST fail check). It MAY only bind it into a port
   (`ping = ping`).
 - **`@Space`**: for each selected test scene, construct the fixture without
-  init, run the scene body (port fills / children), then offer init to the
-  space's new instances, then run the case. Tear down space-scoped instances
-  when the case ends.
-- **`@Run`**: like `@Module` but shared across every entry in one `kith test`
-  process. Required only when the CLI loads multiple entries; a single-entry
-  run MAY treat `@Run` as `@Module`.
+  init, run the scene body (port fills / children), then offer init to **all**
+  of the space's new instances in one wave — including space-scoped fixtures
+  that were only bound into a port and never placed as a root — then run the
+  case. Tear down space-scoped instances when the case ends. A port-fill-only
+  `@Space` fixture MUST NOT receive init before the scene body runs.
+- **`@Run`**: like `@Module`, but shared across every entry in one `kith test`
+  process once the CLI loads more than one entry. Until multi-entry discovery
+  lands, a single-entry `kith test` MUST treat `@Run` as `@Module`.
 
 ### Discovery and filtering
 
@@ -166,10 +168,16 @@ Given a loaded, prepared program:
 4. Apply an optional name filter and an optional category filter.
 5. For each remaining scene, in stable source order, run one space.
 
-- `kith test path` MUST load `path` as the entry (and its imports).
+- This chapter's CLI shape is one entry file (and its imports):
+  `kith test <file> [Name] [--category Category]…`.
+- `kith test path` MUST load `path` as that entry.
 - `kith test path Name` MUST keep only the test scene named `Name`.
-- `kith test path --category Unit` (or `@Unit`) MUST keep scenes whose
-  `Category` metadata includes that value.
+- `--category` MAY appear more than once. Each value is a category label;
+  `@Unit`, `Unit`, and the symbol text form MUST match the same label after
+  normalizing away a leading `@` or an `s"…"` encoding. A scene is kept when
+  its `Category` metadata includes **any** of the requested labels.
+- Directory / multi-file `kith test` discovery is deferred; see
+  [cli](./cli.spec.md#deferred-commands).
 - Exported non-`Test` scenes MUST still be exactly zero or one for
   `kith check` / `kith run`. Many `[Test]` scenes MUST be allowed beside
   that one `Main`. `kith test` MUST NOT run `Main` unless it carries
@@ -179,16 +187,18 @@ Given a loaded, prepared program:
 
 - After the space's tree is built and inited, the runner MUST drain
   mailboxes and timers until the root `complete`s, a turn fails, or the
-  scene's `Timeout` (or the default) elapses.
-- **Pass**: the root `complete`s with a payload that is either omitted/null
-  or an object whose `ok` field is not `false`.
+  scene's `Timeout` (or the 5000 ms default) elapses.
+- **Pass**: the root `complete`s (`complete;`, `complete null;`, or
+  `complete { … }`). A missing or null completion payload MUST count as
+  pass. An object payload MUST count as pass unless its `ok` field is
+  exactly `false`.
 - **Fail**: a runtime or check error during the space; `complete` with
   `{ ok: false, … }`; or timeout.
-- Setup that needs messages SHOULD live in a driver fixture's `on init` or
-  in the root's handlers. A future `[Send …]` attribute MAY inject into the
-  root after init; it is not required of this chapter.
-- The runner MUST print a per-scene result. The process MUST exit nonzero if
-  any scene failed.
+- Setup that needs messages MUST live in a driver fixture's `on init` or in
+  the root's handlers. This chapter does not define a `[Send …]` attribute.
+- The runner MUST print a per-scene result (pass, fail, or skipped). The
+  process MUST exit 0 when every selected scene passed or was skipped, and
+  MUST exit nonzero if any scene failed.
 
 ### Assertions
 
@@ -210,14 +220,13 @@ Additions beside [scenes](./scenes.spec.md#syntax-tree) and
 - Constructed nodes stay `{ kind: "instance", component, key, args,
   children }`.
 
-## Open questions
+## Deferred
 
-- Exact CLI shape for `--category` and multi-file `kith test` directories.
-- Whether `complete` without a payload counts as pass (this chapter says
-  yes).
-- `[Send]` sugar and `@Run` across multiple entries.
-- Whether a space-scoped fixture used only as a port fill (never as a place
-  root) is inited before or with the rest of the space (with the rest).
+These MAY land later. They are not required of this chapter.
+
+- Directory / multi-file `kith test` discovery and true process-wide `@Run`
+  sharing across those entries.
+- A `[Send …]` attribute that injects into the root after init.
 
 ## Why this design
 

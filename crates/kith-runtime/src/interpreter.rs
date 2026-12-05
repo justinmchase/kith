@@ -1466,7 +1466,10 @@ impl World {
                     break;
                 }
                 Statement::Complete { message } => {
-                    let value = self.eval(message, &bindings)?;
+                    let value = match message {
+                        Some(message) => self.eval(message, &bindings)?,
+                        None => doc::null(),
+                    };
                     {
                         let instance = self.instances.get_mut(&id).expect("actor");
                         instance.completed = true;
@@ -2697,7 +2700,9 @@ fn check_effects(component: &crate::ast::Component) -> Result<(), Error> {
                         check_expr_stmt(expression, &component.name)?;
                     }
                     Statement::Complete { message } => {
-                        check_sync(message, &component.name)?;
+                        if let Some(message) = message {
+                            check_sync(message, &component.name)?;
+                        }
                     }
                     Statement::Send { message, after }
                     | Statement::SendUp { message, after }
@@ -3749,7 +3754,11 @@ fn collect_statement_uses(
                 collect_json_names(key, reads);
             }
         }
-        Statement::Complete { message } => collect_json_names(message, reads),
+        Statement::Complete { message } => {
+            if let Some(message) = message {
+                collect_json_names(message, reads);
+            }
+        }
         Statement::Release { .. } | Statement::Goto { .. } => {}
     }
 }

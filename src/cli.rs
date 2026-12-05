@@ -26,7 +26,7 @@ pub enum Command {
     Test {
         path: PathBuf,
         name: Option<String>,
-        category: Option<String>,
+        categories: Vec<String>,
     },
     Version,
 }
@@ -83,29 +83,29 @@ pub fn parse_args(args: &[String]) -> Result<Command, Error> {
         "test" => {
             let mut path = None;
             let mut name = None;
-            let mut category = None;
+            let mut categories = Vec::new();
             while let Some(arg) = args.next() {
                 if arg == "--category" {
                     let value = args
                         .next()
                         .ok_or_else(|| Error::new("kith test --category needs a value"))?;
-                    category = Some(value.clone());
+                    categories.push(value.clone());
                 } else if path.is_none() {
                     path = Some(PathBuf::from(arg));
-                } else if name.is_none() {
+                } else if name.is_none() && !arg.starts_with('-') {
                     name = Some(arg.clone());
                 } else {
                     return Err(Error::new(
-                        "usage: kith test <file> [Name] [--category Category]",
+                        "usage: kith test <file> [Name] [--category Category]...",
                     ));
                 }
             }
             Ok(Command::Test {
                 path: path.ok_or_else(|| {
-                    Error::new("usage: kith test <file> [Name] [--category Category]")
+                    Error::new("usage: kith test <file> [Name] [--category Category]...")
                 })?,
                 name,
-                category,
+                categories,
             })
         }
         other => Err(Error::new(format!(
@@ -160,8 +160,8 @@ pub fn run(command: Command) -> Result<RunResult, Error> {
         Command::Test {
             path,
             name,
-            category,
-        } => run_tests(load_program(&path)?, name.as_deref(), category.as_deref()),
+            categories,
+        } => run_tests(load_program(&path)?, name.as_deref(), &categories),
     }
 }
 
@@ -190,10 +190,10 @@ pub fn run_program(
 fn run_tests(
     program: Program,
     name: Option<&str>,
-    category: Option<&str>,
+    categories: &[String],
 ) -> Result<RunResult, Error> {
     let prepared = World::prepare(program)?;
-    let (selected, skipped) = prepared.select_test_scenes(name, category);
+    let (selected, skipped) = prepared.select_test_scenes(name, categories);
     let mut lines = Vec::new();
     let mut failed = 0u32;
     for (scene, reason) in &skipped {

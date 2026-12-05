@@ -265,8 +265,9 @@ export scene Main {
     assert_eq!(done.route, ["up", "down", "self"]);
     assert!(matches!(
         done.body.last(),
-        Some(kith::ast::Statement::Complete { message })
-            if message["kind"] == "object"
+        Some(kith::ast::Statement::Complete {
+            message: Some(message)
+        }) if message["kind"] == "object"
     ));
     let validate = program.component("ValidateOrder").expect("ValidateOrder");
     let last = validate.states[0].handlers.last().expect("else");
