@@ -51,6 +51,13 @@ verify it cite it with `req:{id}`.
 - [Metadata only](./decorators/003-metadata-only.requirement.md)
 - [Unknown and duplicate decorators](./decorators/004-unknown-and-duplicate.requirement.md)
 
+## Testing
+
+- [Discover test scenes](./testing/001-discover-test-scenes.requirement.md)
+- [Unique run scene ignores tests](./testing/002-unique-run-scene-ignores-tests.requirement.md)
+- [Scene parameters and place](./testing/003-scene-params-and-place.requirement.md)
+- [Fixture Use and scopes](./testing/004-fixture-use-and-scopes.requirement.md)
+
 ## Scenes
 
 - [Nested construction](./scenes/001-nested-construction.requirement.md)

@@ -23,9 +23,11 @@ primitives rather than redefining them.
 - [Contracts](./contracts.spec.md): message protocols, the fulfillment claim,
   the runtime check, and the built-in `Mock`.
 - [Decorators](./decorators.spec.md): decorator declarations and `[Name]`
-  attributes on components and contracts.
-- [Scenes](./scenes.spec.md): the instance tree, port fills, unnamed children,
-  and Uffda-shaped import/export.
+  attributes on components, contracts, and scenes.
+- [Scenes](./scenes.spec.md): the instance tree, port fills, scene parameters,
+  placing instances, and Uffda-shaped import/export.
+- [Testing](./testing.spec.md): `[Test]` scenes, fixtures, `kith test`, and
+  pass/fail.
 - [Dispatch](./dispatch.spec.md): the runtime that treats components and
   transitions as actors and parallelizes independent work.
 - [Runtime](./runtime.spec.md): the split between Uffda's matcher and Kith's

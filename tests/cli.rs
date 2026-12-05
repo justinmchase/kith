@@ -161,3 +161,44 @@ fn check_http_health() {
 fn stderr(output: &std::process::Output) -> String {
     String::from_utf8_lossy(&output.stderr).into_owned()
 }
+
+#[test]
+// req:testing-001 req:cli-001
+fn test_discovers_and_runs_a_parameter_free_test_scene() {
+    let dir = std::env::temp_dir().join(format!("kith-cli-test-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("suite.kith");
+    std::fs::write(
+        &path,
+        r#"
+import "kith:test" Test;
+
+export Main;
+export Passes;
+export Box;
+
+component Box {
+  start {
+    on init {
+      complete { ok: true };
+    }
+  }
+}
+
+[Test]
+export scene Passes {
+  Box()
+}
+
+export scene Main {
+  Box()
+}
+"#,
+    )
+    .unwrap();
+    let output = run(&["test", path.to_str().unwrap()]);
+    assert!(output.status.success(), "{}", stderr(&output));
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(stdout.contains("ok Passes"), "{stdout}");
+    assert!(stdout.trim_end().ends_with("\nok") || stdout.trim_end().ends_with("ok"), "{stdout}");
+}

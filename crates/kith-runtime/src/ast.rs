@@ -145,10 +145,23 @@ pub struct Port {
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct SceneParameter {
+    pub name: String,
+    #[serde(rename = "type")]
+    pub type_name: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct Scene {
     pub kind: String,
     pub name: String,
+    #[serde(default)]
+    pub parameters: Vec<SceneParameter>,
     pub root: Instance,
+    #[serde(default)]
+    pub attributes: Vec<Attribute>,
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub metadata: std::collections::BTreeMap<String, Json>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
@@ -161,13 +174,64 @@ pub struct ConstructArg {
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct Instance {
     pub kind: String,
+    /// Component kind for `kind: "instance"`. Empty for places and bindings.
+    #[serde(default)]
     pub component: String,
+    /// Binding name for `kind: "place"` (the parameter being placed).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
     #[serde(default)]
     pub key: Option<String>,
     #[serde(default)]
     pub args: Vec<ConstructArg>,
     #[serde(default)]
     pub children: Vec<Instance>,
+    /// When set on an instance node, fill this port from an existing binding.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub binding: Option<String>,
+}
+
+impl Instance {
+    pub fn is_place(&self) -> bool {
+        self.kind == "place"
+    }
+
+    /// Validate a run-scene construction tree (no places or parameter bindings).
+    pub fn to_run_instance(&self) -> Result<Instance, String> {
+        if self.is_place() {
+            let name = self.name.as_deref().unwrap_or("?");
+            return Err(format!(
+                "run scene cannot place parameter {name}; only test scenes may take parameters"
+            ));
+        }
+        if let Some(binding) = &self.binding {
+            return Err(format!(
+                "run scene cannot bind parameter {binding}; only test scenes may take parameters"
+            ));
+        }
+        if self.component.is_empty() {
+            return Err("run scene root must construct a component".into());
+        }
+        let mut children = Vec::with_capacity(self.children.len());
+        for child in &self.children {
+            children.push(child.to_run_instance()?);
+        }
+        Ok(Instance {
+            kind: "instance".into(),
+            component: self.component.clone(),
+            name: None,
+            key: self.key.clone(),
+            args: self.args.clone(),
+            children,
+            binding: None,
+        })
+    }
+}
+
+impl Scene {
+    pub fn is_test(&self) -> bool {
+        self.metadata.contains_key("Test")
+    }
 }
 
 fn default_true() -> bool {
@@ -296,13 +360,89 @@ impl Program {
     }
 
     pub fn unique_exported_scene(&self) -> Result<&Scene, String> {
-        let scenes = self.exported_scenes();
+        let scenes: Vec<_> = self
+            .exported_scenes()
+            .into_iter()
+            .filter(|scene| !scene.is_test())
+            .collect();
         match scenes.as_slice() {
             [scene] => Ok(scene),
             [] => Err("program must export exactly one scene".into()),
             _ => Err("program exports more than one scene".into()),
         }
     }
+
+    pub fn test_scenes(&self) -> Vec<&Scene> {
+        self.scenes.iter().filter(|scene| scene.is_test()).collect()
+    }
+
+    /// Discovery after prepare: Skip out, then Only narrowing, then optional
+    /// name and category filters. Order follows source declaration order.
+    pub fn select_test_scenes(
+        &self,
+        name_filter: Option<&str>,
+        category_filter: Option<&str>,
+    ) -> (Vec<&Scene>, Vec<(&Scene, String)>) {
+        let tests: Vec<&Scene> = self.test_scenes();
+        let mut skipped = Vec::new();
+        let mut selected = Vec::new();
+        for scene in &tests {
+            if let Some(reason) = skip_reason(scene) {
+                skipped.push((*scene, reason));
+                continue;
+            }
+            selected.push(*scene);
+        }
+        if selected
+            .iter()
+            .any(|scene| scene.metadata.contains_key("Only"))
+        {
+            selected.retain(|scene| scene.metadata.contains_key("Only"));
+        }
+        if let Some(name) = name_filter {
+            selected.retain(|scene| scene.name == name);
+        }
+        if let Some(category) = category_filter {
+            let wanted = normalize_label(category);
+            selected.retain(|scene| category_values(scene).iter().any(|value| value == &wanted));
+        }
+        (selected, skipped)
+    }
+}
+
+fn skip_reason(scene: &Scene) -> Option<String> {
+    let value = scene.metadata.get("Skip")?;
+    let reason = value
+        .get("reason")
+        .and_then(Json::as_str)
+        .unwrap_or("skipped")
+        .to_string();
+    Some(reason)
+}
+
+fn category_values(scene: &Scene) -> Vec<String> {
+    let Some(value) = scene.metadata.get("Category") else {
+        return Vec::new();
+    };
+    let values = value.get("values").unwrap_or(value);
+    match values {
+        Json::Array(items) => items
+            .iter()
+            .filter_map(|item| item.as_str().map(normalize_label))
+            .collect(),
+        other => other
+            .as_str()
+            .map(|text| vec![normalize_label(text)])
+            .unwrap_or_default(),
+    }
+}
+
+fn normalize_label(text: &str) -> String {
+    let text = text.strip_prefix('@').unwrap_or(text);
+    if let Some(inner) = text.strip_prefix("s\"") {
+        return inner.trim_end_matches('"').to_string();
+    }
+    text.to_string()
 }
 
 impl Contract {

@@ -28,6 +28,7 @@ The executable name MUST be `kith`. The initial surface MUST be:
 | `check`   | Resolve and check a program without constructing actors or running turns. |
 | `compile` | Write a versioned program artifact and print its path. |
 | `run`     | Execute a source file or a compiled artifact. |
+| `test`    | Load a program, discover `[Test]` scenes by metadata, run each space. |
 | `--version` | Print the CLI package version and exit 0. |
 
 - Invalid input and runtime failures MUST produce diagnostics and a nonzero
@@ -58,6 +59,10 @@ The executable name MUST be `kith`. The initial surface MUST be:
   `kith run examples/ping.kith --message '[s"Ping" 7]'` injects the symbol
   `Ping` and `7`. `run` MUST drain mailboxes and
   advance pending `send after` timers ([timers](./timers.spec.md)).
+- `test` MUST follow [testing](./testing.spec.md): load once, reflect
+  `Test` metadata, filter, run each space, exit nonzero if any failed.
+  `kith test app.kith` runs every non-skipped test scene. `kith test app.kith
+  Name` runs one scene. `--category` filters by `Category` metadata.
 
 ## Distribution
 
@@ -89,6 +94,7 @@ These MAY be added later. They are not required of the first executable slice.
 - `fmt`
 - `lsp`
 - `mcp`
+- Multi-file / directory `test` discovery beyond one entry and its imports.
 
 The grammar and source locations MUST stay suitable for formatting and a
 language server.
@@ -105,9 +111,10 @@ language server.
 
 ## Open questions
 
-- **Selecting among several exported scenes** from the CLI, if a later slice
-  allows more than one.
+- **Selecting among several exported non-`Test` scenes** from the CLI
+  (`kith run --scene`), if a later slice allows more than one app entry.
 - **Exit codes** aligned with Uffda (usage/execution 2, bad project 3) vs a
-  Kith-specific table.
+  Kith-specific table. `test` SHOULD use 0 for all pass (including skipped),
+  nonzero when any failed.
 - **Stdin / `-e` / `--json`.** Parse, compile, and run already use the data
   codec. JSON output flags MAY follow Uffda later.

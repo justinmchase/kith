@@ -90,9 +90,11 @@ fn instance(component: &str, key: Option<&str>, children: Vec<Instance>) -> Inst
     Instance {
         kind: "instance".into(),
         component: component.into(),
+        name: None,
         key: key.map(str::to_string),
         args: Vec::new(),
         children,
+        binding: None,
     }
 }
 
@@ -112,7 +114,10 @@ fn scene_program(components: Vec<Component>, root: Instance) -> Program {
         scenes: vec![Scene {
             kind: "scene".into(),
             name: "Main".into(),
+            parameters: vec![],
             root,
+            attributes: vec![],
+            metadata: Default::default(),
         }],
         functions: vec![],
         rules: vec![],
@@ -235,7 +240,10 @@ fn start_requires_a_unique_exported_scene() {
     two.scenes.push(Scene {
         kind: "scene".into(),
         name: "Other".into(),
+        parameters: vec![],
         root: instance("Ping", None, vec![]),
+        attributes: vec![],
+        metadata: Default::default(),
     });
     two.exports.push(export("Other"));
     let err = World::check(&two).expect_err("two scenes");
@@ -4030,4 +4038,226 @@ export scene Main {
         .expect_err("component collides with decorator")
         .to_string();
     assert!(err.contains("collides"), "{err}");
+}
+
+#[test]
+// req:testing-001
+fn test_scenes_are_discovered_from_metadata_after_prepare() {
+    let source = r#"
+import "kith:test" Test;
+
+export Main;
+export PingReplies;
+export Box;
+
+component Box {
+  start {
+    on init {
+      complete { ok: true };
+    }
+  }
+}
+
+[Test]
+export scene PingReplies {
+  Box()
+}
+
+export scene Main {
+  Box()
+}
+"#;
+    let prepared = World::prepare(parse_program(source)).expect("prepare");
+    let replies = prepared.scene("PingReplies").expect("PingReplies");
+    assert!(
+        replies.metadata.contains_key("Test"),
+        "{:?}",
+        replies.metadata
+    );
+    let main = prepared.scene("Main").expect("Main");
+    assert!(!main.metadata.contains_key("Test"));
+    let names: Vec<_> = prepared
+        .test_scenes()
+        .into_iter()
+        .map(|scene| scene.name.as_str())
+        .collect();
+    assert_eq!(names, vec!["PingReplies"]);
+    let source_text = source;
+    assert!(source_text.contains("[Test]"));
+    // Discovery is metadata-based: clearing attributes after prepare still finds Test.
+    let mut cleared = prepared.clone();
+    cleared.scenes[0].attributes.clear();
+    assert!(cleared.scene("PingReplies").unwrap().is_test());
+}
+
+#[test]
+// req:testing-002
+fn unique_run_scene_ignores_test_scenes_and_rejects_parameterized_main() {
+    let source = r#"
+import "kith:test" Test;
+
+export Main;
+export One;
+export Two;
+export Box;
+
+component Box {
+  start {
+    on init {
+      complete { ok: true };
+    }
+  }
+}
+
+[Test]
+export scene One {
+  Box()
+}
+
+[Test]
+export scene Two {
+  Box()
+}
+
+export scene Main {
+  Box()
+}
+"#;
+    World::check(&parse_program(source)).expect("one Main beside tests");
+
+    let two_mains = r#"
+import "kith:test" Test;
+export Main;
+export Other;
+export Box;
+component Box { start { on any {} } }
+[Test]
+export scene Case { Box() }
+export scene Main { Box() }
+export scene Other { Box() }
+"#;
+    let err = World::check(&parse_program(two_mains))
+        .expect_err("two non-test scenes")
+        .to_string();
+    assert!(err.contains("more than one scene"), "{err}");
+
+    let parameterized_main = r#"
+export Main;
+export Box;
+component Box { start { on any {} } }
+export scene Main(box: Box) {
+  box {}
+}
+"#;
+    let err = World::check(&parse_program(parameterized_main))
+        .expect_err("parameterized Main")
+        .to_string();
+    assert!(
+        err.contains("takes parameters") || err.contains("only test scenes"),
+        "{err}"
+    );
+}
+
+#[test]
+// req:testing-004
+fn use_requires_fixtures_and_rejects_placing_module_scoped_children() {
+    let good = r#"
+import "kith:test" Test Fixture Scope Use;
+
+export Main;
+export PingDouble;
+export DriveGo;
+export One;
+export Two;
+
+[Fixture]
+[Scope @Module]
+component PingDouble {
+  start { on any {} }
+}
+
+[Fixture]
+[Scope @Space]
+component DriveGo {
+  sut: Box;
+  start { on any {} }
+}
+
+component Box {
+  ping: PingDouble;
+  start { on any {} }
+}
+
+[Test]
+[Use DriveGo PingDouble]
+export scene One(go: DriveGo, ping: PingDouble) {
+  go {
+    sut = Box() {
+      ping = ping;
+    }
+  }
+}
+
+[Test]
+[Use DriveGo PingDouble]
+export scene Two(go: DriveGo, ping: PingDouble) {
+  go {
+    sut = Box() {
+      ping = ping;
+    }
+  }
+}
+
+export scene Main {
+  Box() {
+    ping = PingDouble();
+  }
+}
+"#;
+    World::check(&parse_program(good)).expect("valid Use wiring");
+
+    let not_fixture = r#"
+import "kith:test" Test Use;
+export Main;
+export Box;
+export Case;
+component Box { start { on any {} } }
+[Test]
+[Use Box]
+export scene Case(box: Box) { box {} }
+export scene Main { Box() }
+"#;
+    let err = World::check(&parse_program(not_fixture))
+        .expect_err("Use non-fixture")
+        .to_string();
+    assert!(err.contains("not a Fixture"), "{err}");
+
+    let place_module = r#"
+import "kith:test" Test Fixture Scope Use;
+export Main;
+export Child;
+export PingDouble;
+export Case;
+component Child { start { on any {} } }
+[Fixture]
+[Scope @Module]
+component PingDouble { child: Child; start { on any {} } }
+[Test]
+[Use PingDouble]
+export scene Case(ping: PingDouble) {
+  ping {
+    child = Child();
+  }
+}
+export scene Main {
+  PingDouble() { child = Child(); }
+}
+"#;
+    let err = World::check(&parse_program(place_module))
+        .expect_err("place children on module fixture")
+        .to_string();
+    assert!(
+        err.contains("module-scoped") || err.contains("cannot place"),
+        "{err}"
+    );
 }

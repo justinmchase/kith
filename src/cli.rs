@@ -23,6 +23,11 @@ pub enum Command {
         message: Option<Doc>,
         argv: Vec<String>,
     },
+    Test {
+        path: PathBuf,
+        name: Option<String>,
+        category: Option<String>,
+    },
     Version,
 }
 
@@ -35,9 +40,9 @@ pub fn parse_args(args: &[String]) -> Result<Command, Error> {
     let mut args = args.iter().skip(1);
     let command = args
         .next()
-        .ok_or_else(|| Error::new("usage: kith <parse|check|compile|run> <file>"))?;
+        .ok_or_else(|| Error::new("usage: kith <parse|check|compile|run|test> <file>"))?;
     match command.as_str() {
-        "--version" | "-V" => return Ok(Command::Version),
+        "--version" | "-V" => Ok(Command::Version),
         "parse" | "check" | "compile" => {
             let path = args
                 .next()
@@ -75,8 +80,36 @@ pub fn parse_args(args: &[String]) -> Result<Command, Error> {
                 argv,
             })
         }
+        "test" => {
+            let mut path = None;
+            let mut name = None;
+            let mut category = None;
+            while let Some(arg) = args.next() {
+                if arg == "--category" {
+                    let value = args
+                        .next()
+                        .ok_or_else(|| Error::new("kith test --category needs a value"))?;
+                    category = Some(value.clone());
+                } else if path.is_none() {
+                    path = Some(PathBuf::from(arg));
+                } else if name.is_none() {
+                    name = Some(arg.clone());
+                } else {
+                    return Err(Error::new(
+                        "usage: kith test <file> [Name] [--category Category]",
+                    ));
+                }
+            }
+            Ok(Command::Test {
+                path: path.ok_or_else(|| {
+                    Error::new("usage: kith test <file> [Name] [--category Category]")
+                })?,
+                name,
+                category,
+            })
+        }
         other => Err(Error::new(format!(
-            "unknown command {other}; expected parse, check, compile, or run"
+            "unknown command {other}; expected parse, check, compile, run, or test"
         ))),
     }
 }
@@ -124,6 +157,11 @@ pub fn run(command: Command) -> Result<RunResult, Error> {
             let program = load_program(&path)?;
             run_program(program, message, argv)
         }
+        Command::Test {
+            path,
+            name,
+            category,
+        } => run_tests(load_program(&path)?, name.as_deref(), category.as_deref()),
     }
 }
 
@@ -147,6 +185,66 @@ pub fn run_program(
         text,
         code: world.exit_code().unwrap_or(0),
     })
+}
+
+fn run_tests(
+    program: Program,
+    name: Option<&str>,
+    category: Option<&str>,
+) -> Result<RunResult, Error> {
+    let prepared = World::prepare(program)?;
+    let (selected, skipped) = prepared.select_test_scenes(name, category);
+    let mut lines = Vec::new();
+    let mut failed = 0u32;
+    for (scene, reason) in &skipped {
+        lines.push(format!("skip {} ({reason})", scene.name));
+    }
+    if selected.is_empty() && skipped.is_empty() {
+        return Err(Error::new("no test scenes selected"));
+    }
+    for scene in selected {
+        if !scene.parameters.is_empty() || scene.metadata.contains_key("Use") {
+            lines.push(format!("skip {} (fixture runner pending)", scene.name));
+            continue;
+        }
+        match run_one_test(&prepared, &scene.name) {
+            Ok(()) => lines.push(format!("ok {}", scene.name)),
+            Err(error) => {
+                failed += 1;
+                lines.push(format!("fail {} ({})", scene.name, error.message));
+            }
+        }
+    }
+    let code = if failed == 0 { 0 } else { 1 };
+    lines.push(if failed == 0 {
+        "ok".into()
+    } else {
+        format!("{failed} failed")
+    });
+    Ok(RunResult {
+        text: format!("{}\n", lines.join("\n")),
+        code,
+    })
+}
+
+fn run_one_test(program: &Program, scene_name: &str) -> Result<(), Error> {
+    let mut world = World::start_scene(program.clone(), scene_name)?;
+    finish(&mut world)?;
+    if !world.completed(world.root_id()) {
+        return Err(Error::new("test did not complete"));
+    }
+    if !completion_ok(world.completion(world.root_id())) {
+        return Err(Error::new("complete { ok: false }"));
+    }
+    Ok(())
+}
+
+fn completion_ok(value: Option<&Json>) -> bool {
+    match value {
+        None | Some(Json::Null) => true,
+        Some(Json::Object(map)) => map.get("ok") != Some(&Json::Bool(false)),
+        Some(_) => true,
+    }
 }
 
 /// JSON when the text is JSON. A data codec record otherwise, so a symbol

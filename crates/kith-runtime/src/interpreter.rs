@@ -160,11 +160,16 @@ impl World {
         if program.kind != "program" {
             return Err(Error::new("expected a program tree"));
         }
-        let scene = program.unique_exported_scene().map_err(Error::new)?;
-        if program.kind(&scene.root.component).is_none() {
-            return Err(Error::new(format!("unknown kind {}", scene.root.component)));
+        let run_scenes: Vec<_> = program
+            .exported_scenes()
+            .into_iter()
+            .filter(|scene| !scene.is_test())
+            .collect();
+        if run_scenes.len() > 1 {
+            return Err(Error::new("program exports more than one scene"));
         }
         check_contracts(program)?;
+        check_test_scenes(program)?;
         for component in &program.components {
             if component.start_state().is_none() {
                 return Err(Error::new(format!(
@@ -182,7 +187,21 @@ impl World {
             check_field_port_names(component)?;
             check_handler_scope(component)?;
         }
-        check_instance(program, &scene.root)?;
+        if let Some(scene) = run_scenes.first() {
+            if !scene.parameters.is_empty() {
+                return Err(Error::new(format!(
+                    "scene {} takes parameters; only test scenes may",
+                    scene.name
+                )));
+            }
+            let root = scene.root.to_run_instance().map_err(Error::new)?;
+            if program.kind(root.component.as_str()).is_none() {
+                return Err(Error::new(format!("unknown kind {}", root.component)));
+            }
+            check_instance(program, &root)?;
+        } else if program.test_scenes().is_empty() {
+            return Err(Error::new("program must export exactly one scene"));
+        }
         Ok(())
     }
 
@@ -199,9 +218,32 @@ impl World {
         Self::open(program, now, builtin::entropy_seed())
     }
 
+    /// Start a prepared-or-raw program on a specific scene root. Used by
+    /// `kith test` for parameter-free `[Test]` scenes. Parameterized fixtures
+    /// are checked separately and need the fixture runner.
+    pub fn start_scene(program: Program, scene_name: &str) -> Result<Self, Error> {
+        let program = Self::prepare(program)?;
+        let scene = program
+            .scene(scene_name)
+            .ok_or_else(|| Error::new(format!("unknown scene {scene_name}")))?
+            .clone();
+        if !scene.parameters.is_empty() || scene.metadata.contains_key("Use") {
+            return Err(Error::new(format!(
+                "scene {scene_name} needs fixtures; use kith test's fixture runner"
+            )));
+        }
+        let root = scene.root.to_run_instance().map_err(Error::new)?;
+        Self::open_root(program, root, 0, 1)
+    }
+
     fn open(program: Program, now: u64, rng: u64) -> Result<Self, Error> {
         let program = Self::prepare(program)?;
         let scene = program.unique_exported_scene().map_err(Error::new)?.clone();
+        let root = scene.root.to_run_instance().map_err(Error::new)?;
+        Self::open_root(program, root, now, rng)
+    }
+
+    fn open_root(program: Program, root: Instance, now: u64, rng: u64) -> Result<Self, Error> {
         let mut world = Self {
             program,
             instances: HashMap::new(),
@@ -230,7 +272,7 @@ impl World {
             pending_init: Vec::new(),
             pending_dynamic: Vec::new(),
         };
-        world.spawn_instance(&scene.root, None)?;
+        world.spawn_instance(&root, None)?;
         world.enqueue_inits()?;
         Ok(world)
     }
@@ -2833,7 +2875,13 @@ fn apply_decorators(program: &mut Program) -> Result<(), Error> {
     for index in 0..program.components.len() {
         let subject = component_subject(&program.components[index]);
         let attributes = program.components[index].attributes.clone();
-        let metadata = invoke_attributes(program, &attributes, subject)?;
+        let mut metadata = invoke_attributes(program, &attributes, subject)?;
+        if metadata.contains_key("Fixture") && !metadata.contains_key("Scope") {
+            metadata.insert(
+                "Scope".into(),
+                json!({ "kind": "scope", "scope": "s\"Space\"" }),
+            );
+        }
         program.components[index].metadata = metadata;
     }
     for index in 0..program.contracts.len() {
@@ -2841,6 +2889,209 @@ fn apply_decorators(program: &mut Program) -> Result<(), Error> {
         let attributes = program.contracts[index].attributes.clone();
         let metadata = invoke_attributes(program, &attributes, subject)?;
         program.contracts[index].metadata = metadata;
+    }
+    for index in 0..program.scenes.len() {
+        let subject = scene_subject(&program.scenes[index]);
+        let attributes = program.scenes[index].attributes.clone();
+        let metadata = invoke_attributes(program, &attributes, subject)?;
+        program.scenes[index].metadata = metadata;
+    }
+    Ok(())
+}
+
+fn check_test_scenes(program: &Program) -> Result<(), Error> {
+    for component in &program.components {
+        if let Some(scope) = component.metadata.get("Scope") {
+            if !component.metadata.contains_key("Fixture") {
+                return Err(Error::new(format!(
+                    "component {} has Scope but is not a Fixture",
+                    component.name
+                )));
+            }
+            let Some(name) = metadata_label(scope.get("scope").unwrap_or(scope)) else {
+                return Err(Error::new(format!(
+                    "fixture {} Scope must be Space, Module, or Run",
+                    component.name
+                )));
+            };
+            if !matches!(name, "Space" | "Module" | "Run") {
+                return Err(Error::new(format!(
+                    "fixture {} Scope must be Space, Module, or Run",
+                    component.name
+                )));
+            }
+        }
+    }
+    for scene in &program.scenes {
+        let is_test = scene.is_test();
+        if !is_test && !scene.parameters.is_empty() {
+            return Err(Error::new(format!(
+                "scene {} takes parameters; only test scenes may",
+                scene.name
+            )));
+        }
+        if !is_test {
+            if scene.metadata.contains_key("Use") {
+                return Err(Error::new(format!(
+                    "scene {} uses fixtures but is not a Test",
+                    scene.name
+                )));
+            }
+            continue;
+        }
+        check_test_scene_use(program, scene)?;
+    }
+    Ok(())
+}
+
+fn check_test_scene_use(program: &Program, scene: &crate::ast::Scene) -> Result<(), Error> {
+    let uses = use_names(scene);
+    if uses.is_empty() {
+        if !scene.parameters.is_empty() {
+            return Err(Error::new(format!(
+                "test scene {} has parameters but no Use fixtures",
+                scene.name
+            )));
+        }
+        return Ok(());
+    }
+    let mut bound_params: HashSet<&str> = HashSet::new();
+    let mut bound_uses: HashSet<&str> = HashSet::new();
+    for use_name in &uses {
+        let Some(fixture) = program.component(use_name) else {
+            return Err(Error::new(format!(
+                "test scene {} Uses unknown fixture {use_name}",
+                scene.name
+            )));
+        };
+        if !fixture.metadata.contains_key("Fixture") {
+            return Err(Error::new(format!(
+                "test scene {} Uses {use_name}, which is not a Fixture",
+                scene.name
+            )));
+        }
+        let candidates: Vec<_> = scene
+            .parameters
+            .iter()
+            .filter(|parameter| {
+                parameter_binds_fixture(program, parameter, fixture)
+                    && !bound_params.contains(parameter.name.as_str())
+            })
+            .collect();
+        let parameter = match candidates.as_slice() {
+            [parameter] => *parameter,
+            [] => {
+                return Err(Error::new(format!(
+                    "test scene {} has no parameter for fixture {use_name}",
+                    scene.name
+                )));
+            }
+            many => {
+                if let Some(exact) = many.iter().find(|parameter| parameter.name == fixture.name) {
+                    *exact
+                } else {
+                    return Err(Error::new(format!(
+                        "test scene {} fixture {use_name} matches more than one parameter",
+                        scene.name
+                    )));
+                }
+            }
+        };
+        if !bound_uses.insert(use_name.as_str()) {
+            return Err(Error::new(format!(
+                "test scene {} Uses {use_name} more than once",
+                scene.name
+            )));
+        }
+        bound_params.insert(parameter.name.as_str());
+        if fixture_scope(fixture) == Some("Module") {
+            check_module_fixture_not_placed(&scene.root, &parameter.name, &scene.name)?;
+        }
+    }
+    for parameter in &scene.parameters {
+        if !bound_params.contains(parameter.name.as_str()) {
+            return Err(Error::new(format!(
+                "test scene {} parameter {} is not bound by Use",
+                scene.name, parameter.name
+            )));
+        }
+    }
+    if bound_uses.len() != uses.len() {
+        return Err(Error::new(format!(
+            "test scene {} has unbound Use fixtures",
+            scene.name
+        )));
+    }
+    Ok(())
+}
+
+fn parameter_binds_fixture(
+    program: &Program,
+    parameter: &crate::ast::SceneParameter,
+    fixture: &Component,
+) -> bool {
+    if parameter.type_name == fixture.name {
+        return true;
+    }
+    fixture
+        .fulfills
+        .iter()
+        .any(|name| name == &parameter.type_name)
+        || program.contract(&parameter.type_name).is_some_and(|_| {
+            fixture
+                .fulfills
+                .iter()
+                .any(|name| name == &parameter.type_name)
+        })
+}
+
+fn fixture_scope(fixture: &Component) -> Option<&str> {
+    fixture
+        .metadata
+        .get("Scope")
+        .and_then(|scope| metadata_label(scope.get("scope").unwrap_or(scope)))
+}
+
+fn use_names(scene: &crate::ast::Scene) -> Vec<String> {
+    let Some(value) = scene.metadata.get("Use") else {
+        return Vec::new();
+    };
+    let names = value.get("names").unwrap_or(value);
+    match names {
+        Json::Array(items) => items
+            .iter()
+            .filter_map(metadata_label)
+            .map(str::to_string)
+            .collect(),
+        other => metadata_label(other)
+            .map(|name| vec![name.to_string()])
+            .unwrap_or_default(),
+    }
+}
+
+fn metadata_label(value: &Json) -> Option<&str> {
+    let text = value.as_str()?;
+    if let Some(inner) = text.strip_prefix("s\"") {
+        return Some(inner.trim_end_matches('"'));
+    }
+    if let Some(inner) = text.strip_prefix('@') {
+        return Some(inner);
+    }
+    Some(text)
+}
+
+fn check_module_fixture_not_placed(
+    node: &Instance,
+    parameter: &str,
+    scene: &str,
+) -> Result<(), Error> {
+    if node.is_place() && node.name.as_deref() == Some(parameter) && !node.children.is_empty() {
+        return Err(Error::new(format!(
+            "test scene {scene} cannot place children on module-scoped fixture {parameter}"
+        )));
+    }
+    for child in &node.children {
+        check_module_fixture_not_placed(child, parameter, scene)?;
     }
     Ok(())
 }
@@ -2927,6 +3178,15 @@ fn contract_subject(contract: &Contract) -> Json {
     })
 }
 
+fn scene_subject(scene: &crate::ast::Scene) -> Json {
+    json!({
+        "kind": scene.kind,
+        "name": scene.name,
+        "parameters": scene.parameters,
+        "root": scene.root,
+    })
+}
+
 fn invoke_attributes(
     program: &Program,
     attributes: &[Attribute],
@@ -2964,7 +3224,7 @@ fn invoke_decorator(decorator: &Decorator, args: &[Json], subject: &Json) -> Res
     } else {
         let mut values = Vec::with_capacity(args.len());
         for arg in args {
-            values.push(host::evaluate(arg, &HashMap::new())?);
+            values.push(evaluate_attribute_arg(arg)?);
         }
         let message = arg_message(&decorator.pattern, values)?;
         let Some(matched) = match_document(&decorator.pattern, &message)? else {
@@ -2978,6 +3238,17 @@ fn invoke_decorator(decorator: &Decorator, args: &[Json], subject: &Json) -> Res
         }
     }
     host::evaluate(&decorator.expression, &bindings)
+}
+
+/// Attribute args are expressions. Bare identifiers name fixtures/components, so
+/// an unresolved reference becomes that name as a string for decorator matching.
+fn evaluate_attribute_arg(arg: &Json) -> Result<Json, Error> {
+    if arg.get("kind").and_then(Json::as_str) == Some("reference") {
+        if let Some(name) = arg.get("name").and_then(Json::as_str) {
+            return Ok(Json::String(name.to_string()));
+        }
+    }
+    host::evaluate(arg, &HashMap::new())
 }
 
 fn arg_message(pattern: &Json, values: Vec<Json>) -> Result<Doc, Error> {

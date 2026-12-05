@@ -1,8 +1,9 @@
 # Decorators
 
 This chapter defines decorator declarations and the attribute lists that apply
-them to [components](./components.spec.md) and
-[contracts](./contracts.spec.md). Terms are defined in the
+them to [components](./components.spec.md), [contracts](./contracts.spec.md),
+and [scenes](./scenes.spec.md). [Testing](./testing.spec.md) uses attributes on
+scenes and fixture components. Terms are defined in the
 [glossary](./glossary.spec.md).
 
 ## Conventions
@@ -17,8 +18,8 @@ capitals.
   applied. Its name lives in its own namespace, separate from components,
   contracts, scenes, functions, and rules.
 - **Attribute**: a `[Name]` or `[Name arg…]` group written immediately before a
-  component or contract declaration. It names a decorator and the arguments to
-  apply.
+  component, contract, or scene declaration. It names a decorator and the
+  arguments to apply.
 - **Metadata**: the object built from every applied decorator's return value on
   one declaration, keyed by decorator name.
 - **Presence**: the fact that a given decorator was applied to a declaration,
@@ -58,8 +59,8 @@ decorator Tag<name: string> = { kind: "tag", name: name };
 ### Applying an attribute
 
 - An attribute list MUST be one or more stacked `[Name]` / `[Name arg…]`
-  groups immediately before a `component`, `export component`, `contract`, or
-  `export contract` declaration.
+  groups immediately before a `component`, `export component`, `contract`,
+  `export contract`, `scene`, or `export scene` declaration.
 
 ```kith
 [Logged]
@@ -106,12 +107,13 @@ contract Ping {
   structural fields only:
   - a component: `kind`, `name`, `fulfills`, `fields`, `ports`, `states`
   - a contract: `kind`, `name`, `phases`
+  - a scene: `kind`, `name`, `parameters`, `root`
 - `this` MUST NOT expose `attributes` or `metadata`, including metadata already
   recorded by an earlier attribute on the same declaration.
 - The return value MUST be stored on that declaration's metadata under the
   decorator's name. Presence MUST be recorded even when the return is `null`.
-- Decorator invocation MUST NOT alter handlers, phases, or replies. A program
-  with the same components and contracts and without the attributes MUST
+- Decorator invocation MUST NOT alter handlers, phases, replies, or scene
+  trees. A program with the same declarations and without the attributes MUST
   behave the same way at run time.
 
 ## Syntax tree
@@ -123,9 +125,9 @@ shapes in [components](./components.spec.md#syntax-tree) and
 - `{ kind: "decorator", name: string, pattern: Pattern, expression: Expression }`
 - `{ kind: "attribute", name: string, args: [Expression] }`
 
-A program MUST carry its decorators as `decorators: [Decorator]`. A component
-and a contract MUST carry `attributes: [Attribute]`. Omitted and empty both
-mean none. After check, a component and a contract MUST carry
+A program MUST carry its decorators as `decorators: [Decorator]`. A component,
+a contract, and a scene MUST carry `attributes: [Attribute]`. Omitted and empty
+both mean none. After check, each MUST carry
 `metadata: { [name: string]: value }` for every applied decorator. Omitted
 metadata before check means none yet.
 
@@ -140,6 +142,6 @@ metadata before check means none yet.
 - **Metadata only.** Coleslaw extensions and tooling choose what the data means.
   Putting behavior in the decorator would hide work inside a prefix and fight
   the rule that messages cause behavior.
-- **Components and contracts first.** Those are the declarations higher
-  languages annotate most. Widening to scenes and members later does not
-  change this chapter's rules.
+- **Components, contracts, and scenes.** Higher languages annotate those
+  declarations most. Fields, ports, and handlers remain without attributes in
+  this chapter.
