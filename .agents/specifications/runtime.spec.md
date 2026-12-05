@@ -44,6 +44,9 @@ capitals.
   `uffda-build` at Uffda release tag `0.11.0`. The pin MUST be that tag.
   It MUST NOT be a commit hash, a branch name, or `@main`. It MUST NOT
   fork or vendor Uffda's matcher, evaluator, or value heap.
+- `kith-runtime`'s `uffda-runtime` and `uffda-heap` entries MUST also name
+  crates.io version `0.11.0` beside that git tag. `cargo publish` keeps the
+  version and drops the git key; a workspace build still resolves the tag.
 - Grammar sources MUST import Uffda's published tokenizer, pattern, and
   expression grammars rather than copying them. The released `uffda` CLI
   resolves that import as a semver range and does not resolve a git
@@ -96,8 +99,8 @@ is taken on crates.io by an unrelated project.
 | `kith` | GitHub Release assets `kith-{version}-{target}` | parse `.kith` source. It embeds the grammar and depends on `kith-runtime` |
 
 `kith-runtime` holds `ast`, `doc`, `codec`, `dispatch`, `host`, `interpreter`,
-and `builtin`. It depends on `uffda-runtime` at the release tag in
-[Reuse](#reuse). It accepts a `Program`
+and `builtin`. It depends on `uffda-runtime` and `uffda-heap` at the release
+tag and matching crates.io version in [Reuse](#reuse). It accepts a `Program`
 value. Parsing `.kith` text and embedding `kith.lang.uff` stay in the CLI
 package.
 
