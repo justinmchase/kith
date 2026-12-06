@@ -124,10 +124,10 @@ everything outside a machine's control. The language MUST stay checkable.
 
 ## Open questions
 
-- **Uffda version.** Library crates are pinned to Uffda release tag
-  `0.11.0` with the matching crates.io version on `kith-runtime` deps, not
-  a commit hash, not a branch, and not `@main`. Coleslaw SHOULD follow
-  Kith's Uffda rather than the other way around.
+- **Uffda version.** Uffda git dependencies are pinned to release tag
+  `0.11.1` with crates.io `version = "0.11.1"`, not a commit hash, not a
+  branch, and not `@main`. Coleslaw SHOULD follow Kith's Uffda rather than
+  the other way around.
 - **Syntax spelling.** The first-slice declaration form is frozen in
   [components](./components.spec.md#declaration) and
   [scenes](./scenes.spec.md#declaration). Later keywords MUST NOT

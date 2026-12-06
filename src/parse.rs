@@ -1,5 +1,4 @@
 use crate::ast::{Component, Contract, Decorator, Program, Scene};
-use crate::codec::decode;
 use crate::error::Error;
 use crate::json_util::from_uffda_value;
 use serde_json::Value as Json;
@@ -42,12 +41,18 @@ fn language() -> Result<Language, Error> {
 fn load_language() -> Result<Language, String> {
     let mut resolver = Resolver::from_cwd().map_err(|error| error.to_string())?;
     let root = Url::parse("file:///kith/builtin/").map_err(|error| error.to_string())?;
-    if DECLARATIONS.is_empty() {
+    let declarations = native_declarations();
+    if declarations.is_empty() {
         return Err("embedded Kith grammar is missing".into());
     }
-    for (path, source) in DECLARATIONS {
-        let url = root.join(path).map_err(|error| error.to_string())?;
-        resolver.insert_declaration_codec_source(url, source);
+    let path = declarations
+        .iter()
+        .map(|(path, _)| *path)
+        .find(|path| path.ends_with("kith.lang.uff"))
+        .ok_or_else(|| "embedded Kith language module is missing".to_string())?;
+    for (module_path, declaration) in declarations {
+        let url = root.join(module_path).map_err(|error| error.to_string())?;
+        resolver.insert_declaration(url, declaration);
     }
     let lockfile = lockfile();
     let packages = JsrPackages::standard(lockfile).map_err(|error| error.to_string())?;
@@ -60,11 +65,6 @@ fn load_language() -> Result<Language, String> {
     resolver
         .set_import_map(imports)
         .map_err(|error| error.to_string())?;
-    let path = DECLARATIONS
-        .iter()
-        .map(|(path, _)| *path)
-        .find(|path| path.ends_with("kith.lang.uff"))
-        .ok_or_else(|| "embedded Kith language module is missing".to_string())?;
     let entry = root.join(path).map_err(|error| error.to_string())?;
     let graph = resolver
         .load_graph(&entry)
@@ -248,12 +248,7 @@ pub fn looks_like_artifact(path: &Path) -> bool {
 
 pub fn load_artifact(path: &Path) -> Result<Program, Error> {
     let text = std::fs::read_to_string(path).map_err(|error| Error::new(error.to_string()))?;
-    let value = decode(&text)?;
-    if let Some(program) = value.get("program") {
-        serde_json::from_value(program.clone()).map_err(|error| Error::new(error.to_string()))
-    } else {
-        serde_json::from_value(value).map_err(|error| Error::new(error.to_string()))
-    }
+    crate::artifact::program_from_artifact(&text)
 }
 
 pub fn artifact_document(program: &Program) -> Json {

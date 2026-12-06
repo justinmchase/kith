@@ -36,7 +36,10 @@ The executable name MUST be `kith`. The initial surface MUST be:
 - `parse` and `check` MUST NOT construct component actors or send messages.
 - `compile` MUST be reproducible from the same sources and grammar artifacts.
 - `run` MUST execute only compiled trees: if given source, it compiles first
-  (in memory or to the artifact path) and then interprets.
+  (in memory or to the artifact path) and then interprets. `run` and
+  `check` MUST accept raw `.kith` source and a `.kith.ast` artifact.
+  Embedding a program into another binary is an optimization in
+  [runtime](./runtime.spec.md#run-modes). It does not remove either CLI mode.
 - `run` MUST start the unique exported scene of the program, offer
   construction init, then drain. `--message` is optional: a root that
   `send self`s from `on init` begins without an inject. `parse` prints
@@ -88,7 +91,11 @@ That library is `kith-runtime`, defined in [runtime](./runtime.spec.md#packages)
 - `install.sh` installs the Linux asset for the host architecture after
   checking `SHA256SUMS`.
 - The grammar embedded in that binary MUST have been compiled by a released
-  `uffda` CLI during the release build.
+  `uffda` CLI during the release build, then embedded with
+  `uffda_runtime::embed::rust` as [runtime](./runtime.spec.md#reuse)
+  specifies. That embed keeps the original grammar AST and the native
+  declaration constructors. It MUST NOT enable Uffda's `embed-languages`
+  feature.
 
 ## Deferred commands
 
