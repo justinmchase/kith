@@ -31,7 +31,8 @@ primitives rather than redefining them.
 - [Dispatch](./dispatch.spec.md): the runtime that treats components and
   transitions as actors and parallelizes independent work.
 - [Runtime](./runtime.spec.md): the split between Uffda's matcher and Kith's
-  actor interpreter, and how the `kith` binary consumes crates.io.
+  actor interpreter, how the `kith` binary consumes crates.io, and how a
+  higher language embeds `.kith` AST.
 - [CLI](./cli.spec.md): `parse`, `check`, `compile`, and `run`.
 - [Timers](./timers.spec.md): delayed sends (`send after`); time from a clock
   the checker can replace. The Timer component arms that clock.

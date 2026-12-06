@@ -104,9 +104,9 @@ jobs:
           ref: ${{ needs.prepare.outputs.sha }}
 
       - name: Setup Uffda CLI
-        uses: justinmchase/uffda/.github/actions/uffda-setup@0.11.0
+        uses: justinmchase/uffda/.github/actions/uffda-setup@0.11.1
         with:
-          version: 0.11.0
+          version: 0.11.1
 
       - name: Setup Rust
         uses: dtolnay/rust-toolchain@stable

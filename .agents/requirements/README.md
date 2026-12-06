@@ -85,6 +85,7 @@ verify it cite it with `req:{id}`.
 - [Async send join](./runtime/005-async-send.requirement.md)
 - [Library and CLI packages](./runtime/006-packages.requirement.md)
 - [Incremental id](./runtime/007-id.requirement.md)
+- [Embed Kith programs](./runtime/008-embed-kith-ast.requirement.md)
 
 ## Grammar
 

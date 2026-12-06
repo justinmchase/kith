@@ -38,12 +38,12 @@ fn runtime_package_is_publishable() {
             .find(|line| line.contains(dep))
             .unwrap_or_else(|| panic!("{dep} dependency line missing"));
         assert!(
-            line.contains("version = \"0.11.0\""),
-            "{dep} must declare crates.io version 0.11.0 for publish: {line}"
+            line.contains("version = \"0.11.1\""),
+            "{dep} must declare crates.io version 0.11.1 for publish: {line}"
         );
         assert!(
-            line.contains("tag = \"0.11.0\""),
-            "{dep} must keep Uffda release tag 0.11.0: {line}"
+            line.contains("tag = \"0.11.1\""),
+            "{dep} must keep Uffda release tag 0.11.1: {line}"
         );
     }
 }

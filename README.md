@@ -24,11 +24,17 @@ Kith      component, scene, actor dispatch
 Coleslaw  business applications (aggregates, managers, …)
 ```
 
-Source files will use `.kith`. The grammar will be a Uffda language, compiled
-with the released `uffda` CLI and embedded via `uffda-build`. The `kith`
-binary will link `uffda-runtime` from crates.io for parse, match, and
-expression eval; components, scenes, and actor dispatch stay in Kith.
-Uffda does not need new runtime types for those primitives.
+Source files use `.kith`. The grammar is a Uffda language. The `kith` build
+compiles it with the released `uffda` CLI (`uffda compile` writes `.uff.ast`)
+and embeds that AST with `uffda_runtime::embed::rust`. The binary links
+`uffda-runtime` for parse, match, and expression eval. Components, scenes,
+and actor dispatch stay in Kith. Uffda's `embed-languages` feature stays
+off: it only embeds Uffda's own grammars into the `uffda` CLI.
+
+Three run modes stay available. The CLI runs raw `.kith` source and
+precompiled `.kith.ast`. A higher language can also embed `.kith.ast` at
+build time with `kith_runtime::embed::rust`. Embed is an optimization; the
+dynamic APIs stay. See [docs/embedding.md](./docs/embedding.md).
 
 ```sh
 kith parse app.kith

@@ -20,9 +20,12 @@ capitals.
 - **Kith runtime**: this language's interpreter. It owns the instance tree,
   mailboxes, routing, and actor turns.
 - **Grammar pipeline**: Kith's language, authored as `.uff`, compiled by the
-  Uffda CLI to `.uff.ast` artifacts, and embedded in the `kith` binary.
+  Uffda CLI to `.uff.ast` artifacts, and embedded in the `kith` binary with
+  `uffda_runtime::embed::rust`.
 - **Program pipeline**: `.kith` modules parsed by that grammar, with relative
   imports resolved, checked, and interpreted from the unique exported scene.
+  A higher language MAY embed the compiled `.kith.ast` with
+  `kith_runtime::embed::rust`.
 
 ## Axioms
 
@@ -40,12 +43,13 @@ capitals.
 
 ### Reuse
 
-- The `kith` binary MUST depend on `uffda-runtime`, `uffda-heap`, and
-  `uffda-build` at Uffda release tag `0.11.0`. The pin MUST be that tag.
-  It MUST NOT be a commit hash, a branch name, or `@main`. It MUST NOT
-  fork or vendor Uffda's matcher, evaluator, or value heap.
-- `kith-runtime`'s `uffda-runtime` and `uffda-heap` entries MUST also name
-  crates.io version `0.11.0` beside that git tag. `cargo publish` keeps the
+- Every Uffda git dependency MUST name release tag `0.11.1` and crates.io
+  `version = "0.11.1"`. The pin MUST be that tag. It MUST NOT be a commit
+  hash, a branch name, or `@main`. Kith MUST NOT fork or vendor Uffda's
+  matcher, evaluator, or value heap.
+- `kith-runtime` MUST depend on `uffda-runtime` and `uffda-heap` that way.
+  The `kith` package MUST depend on `uffda-runtime` that way, both as a
+  normal dependency and as a build-dependency. `cargo publish` keeps the
   version and drops the git key; a workspace build still resolves the tag.
 - Grammar sources MUST import Uffda's published tokenizer, pattern, and
   expression grammars rather than copying them. The released `uffda` CLI
@@ -54,12 +58,17 @@ capitals.
   grammar recognizes `@Name` and projects `{ kind: "symbol", name }`. The
   pinned runtime evaluates that node as the registry symbol `Name`, the
   same value as `s"Name"`, `@symbol"Name"`, and `(symbol "Name")`.
-- Compiling those `.uff` grammar sources MUST use a released `uffda` CLI.
-  The GitHub Action `justinmchase/uffda/.github/actions/uffda-setup` stays
-  on its release tag. The CLI package MUST embed the resulting artifacts
-  (the `uffda-build` consumer path) and MUST NOT enable Uffda's product
-  `embed-languages` feature, which is Uffda's own grammars. The library
-  crate MUST NOT embed that grammar.
+- Compiling those `.uff` grammar sources MUST use a released `uffda` CLI
+  at that same tag. The GitHub Action
+  `justinmchase/uffda/.github/actions/uffda-setup` stays on that tag.
+  The CLI package's `build.rs` MUST call `uffda_runtime::embed::rust` on
+  the `.uff.ast` tree that `uffda compile` wrote. The generated Rust MUST
+  keep the original AST (`DECLARATIONS`, via `include_str!`) and native
+  `ModuleDeclaration` constructors (`native_declarations()`). The running
+  CLI MUST load the grammar through those native constructors. The package
+  MUST NOT enable Uffda's `embed-languages` feature and MUST NOT embed the
+  grammar with `uffda-build`. That feature only embeds Uffda's own grammars
+  into the `uffda` CLI. The library crate MUST NOT embed the Kith grammar.
 
 ### Do not extend Uffda for actors
 
@@ -98,30 +107,77 @@ is taken on crates.io by an unrelated project.
 | `kith-runtime` | crates.io | check and run a `Program`: the instance tree, mailboxes, turns, host boundary, and the `kith:` modules |
 | `kith` | GitHub Release assets `kith-{version}-{target}` | parse `.kith` source. It embeds the grammar and depends on `kith-runtime` |
 
-`kith-runtime` holds `ast`, `doc`, `codec`, `dispatch`, `host`, `interpreter`,
-and `builtin`. It depends on `uffda-runtime` and `uffda-heap` at the release
-tag and matching crates.io version in [Reuse](#reuse). It accepts a `Program`
-value. Parsing `.kith` text and embedding `kith.lang.uff` stay in the CLI
-package.
+`kith-runtime` holds `ast`, `artifact`, `embed`, `doc`, `codec`, `dispatch`,
+`host`, `interpreter`, and `builtin`. It depends on `uffda-runtime` and
+`uffda-heap` at the release tag and matching crates.io version in
+[Reuse](#reuse). It accepts a `Program` value. Parsing `.kith` text and
+embedding `kith.lang.uff` stay in the CLI package. `embed::rust` is the
+build hook a higher language calls; it does not embed the Kith grammar.
 
 The CLI package holds `main`, argument parsing, `parse` / `compile`, and the
-grammar build. `kith --version` prints that package version.
+grammar build. `kith --version` prints that package version. Parsing `.kith`
+text stays in that package. `kith-runtime` accepts a `Program`, including one
+loaded from `.kith.ast` text.
 
 These stay inside `kith-runtime` until a later host needs a narrower link:
 
-- A `kith-build` crate. Embedding is `uffda-build` plus the CLI's `build.rs`.
+- A separate build crate. Program embedding is `kith_runtime::embed::rust`,
+  called from the higher language's own `build.rs`.
 - A codec crate. `doc` is a thin helper over Uffda's data codec.
 - A builtins crate. The `kith:` modules are part of the runtime a language
   reuses. Splitting them waits until a host replaces one driver without
   linking the others.
 
+## Run modes
+
+Kith MUST support three ways to run a program. Precompile and embed are
+optimizations. They MUST NOT remove the dynamic path.
+
+- **Raw source.** The `kith` CLI MUST parse and run a `.kith` file directly.
+  It MUST NOT require a precompiled artifact or a host embed.
+- **Precompiled AST.** `kith compile` writes a `.kith.ast` data codec
+  artifact. `kith run` and `kith check` MUST accept that artifact.
+  `kith-runtime` MUST load the same artifact text into a `Program`.
+- **Fully embedded.** A higher language's `build.rs` MAY call
+  `kith_runtime::embed::rust` so the host binary contains the program.
+  Check, interpret, host calls, and dispatch MUST stay available on that
+  `Program` at runtime.
+
+The CLI MUST keep running from raw source after embedding is available.
+Dynamic parse, artifact load, check, and run APIs MUST stay available.
+
+## Embedding
+
+A language above Kith embeds `.kith` the way Kith embeds `.uff`.
+
+- `kith compile` MUST write `.kith.ast` on disk before any embed. Embedding
+  reads those files. It MUST NOT replace compile-to-disk.
+- `kith_runtime::embed::rust` MUST be a public function a consumer calls
+  from its own `build.rs`. The consumer depends on `kith-runtime` as a
+  build-dependency. Cargo does not run the `kith` package `build.rs` as
+  that hook. The inputs are the artifact directory, an optional authored
+  `.kith` directory, a logical path prefix, and the output `.rs` path.
+- The generated Rust MUST include both of these:
+  - the original `.kith.ast` codec text (`PROGRAMS`, via `include_str!`),
+    keyed by the logical `.kith` path
+  - native `Program` constructors (`native_programs()` and
+    `native_program_N()`) that do not decode that codec at the call site
+- An empty artifact directory, or a directory that contains only JSON
+  files, MUST fail. JSON is not an embedding fallback.
+- When an authored directory is set, every `.kith` file MUST have a
+  matching `.kith.ast`, and the artifact tree MUST NOT contain entries
+  that have no authored source.
+- The hook MUST NOT embed Uffda grammars and MUST NOT require
+  `embed-languages`.
+
 ## Mechanism
 
 ```text
-.uff grammars  --uffda compile-->  .uff.ast  --uffda-build-->  kith binary
-.kith source   --kith parse---->   syntax tree
-               --kith check---->   checked program
-               --kith run------>   Kith runtime
+.uff grammars  --uffda compile-->  .uff.ast  --uffda_runtime::embed::rust-->  kith binary
+.kith source   --kith parse/run->  syntax tree          (raw source; CLI default)
+               --kith compile--->  .kith.ast            (precompiled AST)
+               --kith_runtime::embed::rust-->  original AST + native Program
+               --kith run--------> Kith runtime
                                       |  match message:  uffda-runtime Pattern
                                       |  eval expression: uffda-runtime Evaluation
                                       |  values:          uffda-runtime Value
@@ -156,6 +212,10 @@ These stay inside `kith-runtime` until a later host needs a narrower link:
   only; `parse --lang` selects Uffda, pattern, or expression, not an arbitrary
   project language. A `kith` binary that links `uffda-runtime` is the
   supported consumer shape, the same path as Uffda's in-tree consumer crate.
+- **Languages are layers.** Kith consumes `uffda_runtime::embed::rust` for
+  its grammar, then exposes the same compile-to-disk plus build-hook shape
+  for `.kith` so Coleslaw (or another host) can embed Kith without forking
+  it. Embed does not replace running from source.
 
 ### Host callables
 
