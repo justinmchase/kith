@@ -30,14 +30,14 @@ Kith's grammar is `src/grammar/kith.lang.uff`.
    That writes `.uff.ast` ModuleDeclaration codec records under `bin/ast/`.
 
 2. **Embed.** The same `build.rs` calls `uffda_runtime::embed::rust` (a
-   build-dependency on `uffda-runtime` 0.11.1, not `uffda-build`). Generated
+   build-dependency on `uffda-runtime` 0.11.2, not `uffda-build`). Generated
    Rust keeps the original AST (`DECLARATIONS` + `include_str!`) and native
    `ModuleDeclaration` constructors (`native_declarations()`).
 
 3. **Run.** The CLI registers those native declarations, compiles the module
    graph, and parses host `.kith` source with `Runtime`.
 
-Uffda git dependencies are tag `0.11.1` and `version = "0.11.1"`.
+Uffda git dependencies are tag `0.11.2` and `version = "0.11.2"`.
 The `.uff` import map in `uffda.jsonc` stays a semver range of the published
 JSR package. That range is not a git dependency; it follows the JSR release,
 which can lag the crates.io tag.

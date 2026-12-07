@@ -17,6 +17,6 @@ serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
 time = "0.3.55"
 # version is required for crates.io publish; git tag is the workspace pin.
-uffda-heap = { version = "0.11.1", git = "https://github.com/justinmchase/uffda", tag = "0.11.1", default-features = false }
-uffda-runtime = { version = "0.11.1", git = "https://github.com/justinmchase/uffda", tag = "0.11.1", default-features = false }
+uffda-heap = { version = "0.11.2", git = "https://github.com/justinmchase/uffda", tag = "0.11.2", default-features = false }
+uffda-runtime = { version = "0.11.2", git = "https://github.com/justinmchase/uffda", tag = "0.11.2", default-features = false }
 url = "2"
