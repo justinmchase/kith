@@ -13,7 +13,7 @@ spec_ref:
 
 Preconditions:
 
-- Uffda git dependencies name tag `0.11.1` and `version = "0.11.1"`.
+- Uffda git dependencies name tag `0.11.2` and `version = "0.11.2"`.
 - The Kith grammar is compiled with the released `uffda` CLI and embedded
   with `uffda_runtime::embed::rust`. `embed-languages` is not enabled.
 - `kith compile` has written a `.kith.ast` data codec artifact.

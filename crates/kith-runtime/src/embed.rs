@@ -2,7 +2,7 @@
 //!
 //! This is the **embed** step of **compile → embed → run** for a language
 //! built on Kith (Coleslaw, or any other host). It is the same shape as
-//! [`uffda_runtime::embed::rust`](https://docs.rs/uffda-runtime/0.11.1/uffda_runtime/embed/fn.rust.html),
+//! [`uffda_runtime::embed::rust`](https://docs.rs/uffda-runtime/0.11.2/uffda_runtime/embed/fn.rust.html),
 //! one layer up: Kith embeds its Uffda grammar; a higher language embeds
 //! `.kith` programs.
 //!

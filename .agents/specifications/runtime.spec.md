@@ -43,8 +43,8 @@ capitals.
 
 ### Reuse
 
-- Every Uffda git dependency MUST name release tag `0.11.1` and crates.io
-  `version = "0.11.1"`. The pin MUST be that tag. It MUST NOT be a commit
+- Every Uffda git dependency MUST name release tag `0.11.2` and crates.io
+  `version = "0.11.2"`. The pin MUST be that tag. It MUST NOT be a commit
   hash, a branch name, or `@main`. Kith MUST NOT fork or vendor Uffda's
   matcher, evaluator, or value heap.
 - `kith-runtime` MUST depend on `uffda-runtime` and `uffda-heap` that way.

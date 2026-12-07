@@ -59,12 +59,12 @@ fn req_runtime_008_manifests_pin_uffda_and_call_embed_rust() {
         );
         for line in cargo.lines().filter(|line| line.contains("uffda-")) {
             assert!(
-                line.contains("version = \"0.11.1\""),
-                "{name} Uffda dependency must name version 0.11.1: {line}"
+                line.contains("version = \"0.11.2\""),
+                "{name} Uffda dependency must name version 0.11.2: {line}"
             );
             assert!(
-                line.contains("tag = \"0.11.1\""),
-                "{name} Uffda dependency must name tag 0.11.1: {line}"
+                line.contains("tag = \"0.11.2\""),
+                "{name} Uffda dependency must name tag 0.11.2: {line}"
             );
         }
     }
