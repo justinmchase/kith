@@ -5,11 +5,12 @@ states what the system guarantees; requirements in
 [`../requirements/`](../requirements/README.md) refine chapters into testable
 statements.
 
-Kith sits between [Uffda](https://github.com/justinmchase/uffda) and higher-level
-languages such as [Coleslaw](https://github.com/justinmchase/coleslaw). Uffda
-supplies grammars, patterns, and expressions. Kith supplies components, scenes,
-and the actor dispatcher. A language built on Kith MUST use these
-primitives rather than redefining them.
+Kith sits on [Uffda](https://github.com/justinmchase/uffda), the lowest layer.
+Higher-level languages sit on Kith.
+[Coleslaw](https://github.com/justinmchase/coleslaw) is one such language,
+not the only one. Uffda supplies grammars, patterns, and expressions. Kith
+supplies components, scenes, and the actor dispatcher. A language built on
+Kith MUST use these primitives rather than redefining them.
 
 ## Chapters
 
