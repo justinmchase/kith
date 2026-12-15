@@ -579,7 +579,7 @@ dependencies = [
 
 [[package]]
 name = "kith"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "kith-runtime",
  "serde",
@@ -590,7 +590,7 @@ dependencies = [
 
 [[package]]
 name = "kith-runtime"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "serde",
  "serde_json",
