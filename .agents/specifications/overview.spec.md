@@ -77,12 +77,15 @@ their own.
 
 ## Stack
 
+Uffda is the lowest layer. Kith sits on Uffda as a runtime for embedding
+in any higher-level layer. Coleslaw is one such layer.
+
 ```text
-Uffda     grammars, patterns, expressions, matching
-  ↓
-Kith      component, contract, scene, actor dispatch
-  ↓
-Coleslaw  business applications
+higher-level layer   Coleslaw is one such layer
+  ↑
+Kith                 component, contract, scene, actor dispatch
+  ↑
+Uffda                grammars, patterns, expressions, matching
 ```
 
 A language above Kith MAY add declarations, constrain which messages a

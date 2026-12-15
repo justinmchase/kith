@@ -1,9 +1,10 @@
 # Kith
 
 A runtime layer on [Uffda](https://github.com/justinmchase/uffda) for
-components, scenes, and message dispatch.
-[Coleslaw](https://github.com/justinmchase/coleslaw) is a language on top of
-Kith; other Uffda languages may use it too.
+components, scenes, and message dispatch. Kith is designed as a runtime
+for embedding in any higher-level layer.
+[Coleslaw](https://github.com/justinmchase/coleslaw) is one such layer,
+not the only one.
 
 Kith is kith, not kin: composition (has-a), not inheritance (is-a). A scene
 builds the instance tree; components talk only by messages and change state
@@ -16,12 +17,32 @@ and runs component programs on `uffda-runtime`.
 
 ## Stack
 
+Uffda is the lowest layer. Kith sits on Uffda as the embeddable runtime.
+Higher-level languages sit on Kith.
+[Coleslaw](https://github.com/justinmchase/coleslaw) is one of those
+languages, not the only one. The cutaway is that stack. Each joint is an
+embed: the layer above embeds the layer below.
+
 ```text
-Uffda     grammars, patterns, expressions, matching
-  ↓
-Kith      component, scene, actor dispatch
-  ↓
-Coleslaw  business applications (aggregates, managers, …)
+   ╭───────────────┴───────────────┴──────────╮
+   │          higher-level languages          │
+   │  ┌────────────┐      ┌────────────────┐  │
+   │  │  Coleslaw  │      │  another layer │  │
+   │  └────────────┘      └────────────────┘  │
+   ╰───────────────┬───────────────┬──────────╯
+                   │    embeds     │
+   ╭───────────────┴───────────────┴──────────╮
+   │  Kith                                    │
+   │  embeddable runtime                      │
+   │  components · scenes · actor dispatch    │
+   ╰───────────────┬───────────────┬──────────╯
+                   │    embeds     │
+   ╭───────────────┴───────────────┴──────────╮
+   │  Uffda                                   │
+   │  grammars · patterns · expressions       │
+   │  · matching                              │
+   ╰──────────────────────────────────────────╯
+                   lowest layer
 ```
 
 Source files use `.kith`. The grammar is a Uffda language. The `kith` build
@@ -41,6 +62,21 @@ kith parse app.kith
 kith check app.kith
 kith compile app.kith
 kith run app.kith --message '[s"Ping" 7]'
+```
+
+## Example
+
+`Child` in [`examples/ping.kith`](./examples/ping.kith) handles one message
+and replies. A `Ping` comes down; `Child` sends `Pong` back up.
+
+```kith
+component Child {
+  start {
+    on down @Ping n:number {
+      send up @Pong n;
+    }
+  }
+}
 ```
 
 ## Install
