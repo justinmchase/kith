@@ -1,6 +1,7 @@
 name: Publish
 # crates.io library via OIDC trusted publishing. CLI binaries attach earlier
-# via Release Binaries.
+# via Release Binaries. JSR publishes the Kith grammar, compiled artifacts,
+# and uffda.jsonc exports for jsr: resolution.
 on:
   workflow_dispatch:
   release:
@@ -45,3 +46,66 @@ jobs:
         env:
           CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}
         run: cargo publish -p kith-runtime --locked
+
+  jsr:
+    name: JSR
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Install Node tooling
+        run: npm ci
+
+      - name: Setup Uffda CLI
+        uses: justinmchase/uffda/.github/actions/uffda-setup@0.11.2
+        with:
+          version: 0.11.2
+
+      - name: Compile language modules into ./bin
+        run: |
+          set -euo pipefail
+          uffda --version
+          rm -rf ./bin
+          uffda compile --config uffda.jsonc src/grammar/kith.lang.uff >"$RUNNER_TEMP/kith-compile.json"
+          test -f ./bin/ast/src/grammar/kith.lang.uff.ast
+
+      - name: Verify stub + ./bin are in the JSR package
+        run: |
+          set -euo pipefail
+          npx jsr publish --dry-run 2>&1 | tee "$RUNNER_TEMP/jsr-dry-run.log"
+          grep -q "bin/ast/src/grammar/kith.lang.uff.ast" "$RUNNER_TEMP/jsr-dry-run.log"
+          grep -qE '(^|/)mod\.ts' "$RUNNER_TEMP/jsr-dry-run.log"
+          grep -q "uffda.jsonc" "$RUNNER_TEMP/jsr-dry-run.log"
+          grep -q "src/grammar/kith.lang.uff" "$RUNNER_TEMP/jsr-dry-run.log"
+
+      - name: Publish to JSR
+        timeout-minutes: 60
+        run: |
+          set -euo pipefail
+          echo "JSR publish can take several minutes (upload + provenance); retrying on connection errors."
+          attempts=5
+          delay=30
+          for i in $(seq 1 "$attempts"); do
+            echo "JSR publish attempt ${i}/${attempts}"
+            if npx jsr publish; then
+              exit 0
+            fi
+            status=$?
+            if [[ "$i" -eq "$attempts" ]]; then
+              echo "JSR publish failed after ${attempts} attempts (last exit ${status})" >&2
+              exit "$status"
+            fi
+            echo "Attempt ${i} failed (exit ${status}); sleeping ${delay}s before retry..."
+            sleep "$delay"
+            delay=$((delay * 2))
+          done

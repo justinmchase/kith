@@ -176,10 +176,10 @@ fn kith_prefix_binds_exports_and_rejects_the_other_shapes() {
         .unwrap_err()
         .message
         .contains("unknown built-in module kith:dns"));
-    let jsr = load(
-        r#"import "jsr:@scope/name" Name; component Root { start {} } export scene Main { Root() {} }"#,
+    let other = load(
+        r#"import "http:example" Name; component Root { start {} } export scene Main { Root() {} }"#,
     );
-    assert!(jsr
+    assert!(other
         .unwrap_err()
         .message
         .contains("unsupported import specifier"));

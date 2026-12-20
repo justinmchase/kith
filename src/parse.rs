@@ -141,75 +141,138 @@ pub fn load_program(path: &Path) -> Result<Program, Error> {
 }
 
 pub fn resolve_program(path: &Path) -> Result<Program, Error> {
-    let mut visited = HashSet::new();
-    load_module(path, &mut visited)
+    let project = crate::packages::Project::discover(path)?;
+    let mut ctx = ResolveCtx {
+        packages: crate::packages::Packages::open(project.as_ref())?,
+        project,
+        visited: HashSet::new(),
+    };
+    load_file(path, &mut ctx)
 }
 
-fn load_module(path: &Path, visited: &mut HashSet<PathBuf>) -> Result<Program, Error> {
+struct ResolveCtx {
+    project: Option<crate::packages::Project>,
+    packages: crate::packages::Packages,
+    visited: HashSet<String>,
+}
+
+enum ModuleOrigin {
+    File(PathBuf),
+    Package(Url),
+}
+
+fn load_file(path: &Path, ctx: &mut ResolveCtx) -> Result<Program, Error> {
     let canonical = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
-    if !visited.insert(canonical.clone()) {
+    let key = format!("file:{}", canonical.display());
+    if !ctx.visited.insert(key) {
         return Err(Error::new(format!("import cycle at {}", path.display())));
     }
-    let mut program = parse_file(path)?;
+    let program = parse_file(path)?;
+    resolve_imports(program, ModuleOrigin::File(path.to_path_buf()), ctx)
+}
+
+fn load_fetched(
+    module: crate::packages::FetchedModule,
+    ctx: &mut ResolveCtx,
+) -> Result<Program, Error> {
+    let key = module.url.as_str().to_string();
+    if !ctx.visited.insert(key) {
+        return Err(Error::new(format!("import cycle at {}", module.url)));
+    }
+    let program = parse_source(&module.source)?;
+    resolve_imports(program, ModuleOrigin::Package(module.url), ctx)
+}
+
+fn resolve_imports(
+    mut program: Program,
+    origin: ModuleOrigin,
+    ctx: &mut ResolveCtx,
+) -> Result<Program, Error> {
     let imports = program.imports.clone();
+    let from_package = matches!(origin, ModuleOrigin::Package(_));
     for import in imports {
         if crate::builtin::classify(&import.module_url)? {
             crate::builtin::bind(&mut program, &import.module_url, &import.names)?;
             continue;
         }
-        if import.module_url.contains(':') && !import.module_url.starts_with('.') {
+        let specifier = crate::packages::Packages::rewrite_alias(
+            &import.module_url,
+            ctx.project.as_ref(),
+            from_package,
+        )?;
+        let dep = if specifier.starts_with("jsr:") {
+            let fetched = ctx.packages.load_export(&specifier)?;
+            load_fetched(fetched, ctx)?
+        } else if specifier.starts_with('.') {
+            match &origin {
+                ModuleOrigin::File(path) => {
+                    let target = path
+                        .parent()
+                        .unwrap_or_else(|| Path::new("."))
+                        .join(&specifier);
+                    load_file(&target, ctx)?
+                }
+                ModuleOrigin::Package(url) => {
+                    let fetched = ctx.packages.load_relative(url, &specifier)?;
+                    load_fetched(fetched, ctx)?
+                }
+            }
+        } else {
             return Err(Error::new(format!(
                 "unsupported import specifier {}",
                 import.module_url
             )));
-        }
-        let target = path
-            .parent()
-            .unwrap_or_else(|| Path::new("."))
-            .join(&import.module_url);
-        let dep = load_module(&target, visited)?;
-        let exported: HashSet<String> = dep.exported_names().map(str::to_string).collect();
-        for name in &import.names {
-            if !exported.contains(name) {
-                return Err(Error::new(format!(
-                    "{name} is not exported by {}",
-                    import.module_url
-                )));
-            }
-            let had_component = program.component(name).is_some();
-            let had_binding = had_component
-                || program.contract(name).is_some()
-                || program.decorator(name).is_some()
-                || program.scene(name).is_some()
-                || program.functions.iter().any(|item| item == name)
-                || program.rules.iter().any(|item| item == name);
-            if let Some(component) = dep.component(name).cloned() {
-                merge_component(&mut program, component);
-                if !had_component && dep.host_kinds.iter().any(|kind| kind == name) {
-                    crate::builtin::reexport(&mut program, name, &[], &[], true);
-                }
-            } else if let Some(contract) = dep.contract(name).cloned() {
-                merge_contract(&mut program, contract);
-            } else if let Some(decorator) = dep.decorator(name).cloned() {
-                merge_decorator(&mut program, decorator);
-            } else if let Some(scene) = dep.scene(name).cloned() {
-                merge_scene(&mut program, scene);
-            } else if !had_binding
-                && (dep.functions.iter().any(|item| item == name)
-                    || dep.rules.iter().any(|item| item == name))
-            {
-                crate::builtin::reexport(&mut program, name, &dep.functions, &dep.rules, false);
-            } else if had_binding {
-                continue;
-            } else {
-                return Err(Error::new(format!(
-                    "{name} is exported by {} but is not a component, contract, decorator, or scene",
-                    import.module_url
-                )));
-            }
-        }
+        };
+        bind_exports(&mut program, &dep, &import.names, &import.module_url)?;
     }
     Ok(program)
+}
+
+fn bind_exports(
+    program: &mut Program,
+    dep: &Program,
+    names: &[String],
+    module_url: &str,
+) -> Result<(), Error> {
+    let exported: HashSet<String> = dep.exported_names().map(str::to_string).collect();
+    for name in names {
+        if !exported.contains(name) {
+            return Err(Error::new(format!(
+                "{name} is not exported by {module_url}"
+            )));
+        }
+        let had_component = program.component(name).is_some();
+        let had_binding = had_component
+            || program.contract(name).is_some()
+            || program.decorator(name).is_some()
+            || program.scene(name).is_some()
+            || program.functions.iter().any(|item| item == name)
+            || program.rules.iter().any(|item| item == name);
+        if let Some(component) = dep.component(name).cloned() {
+            merge_component(program, component);
+            if !had_component && dep.host_kinds.iter().any(|kind| kind == name) {
+                crate::builtin::reexport(program, name, &[], &[], true);
+            }
+        } else if let Some(contract) = dep.contract(name).cloned() {
+            merge_contract(program, contract);
+        } else if let Some(decorator) = dep.decorator(name).cloned() {
+            merge_decorator(program, decorator);
+        } else if let Some(scene) = dep.scene(name).cloned() {
+            merge_scene(program, scene);
+        } else if !had_binding
+            && (dep.functions.iter().any(|item| item == name)
+                || dep.rules.iter().any(|item| item == name))
+        {
+            crate::builtin::reexport(program, name, &dep.functions, &dep.rules, false);
+        } else if had_binding {
+            continue;
+        } else {
+            return Err(Error::new(format!(
+                "{name} is exported by {module_url} but is not a component, contract, decorator, or scene"
+            )));
+        }
+    }
+    Ok(())
 }
 
 fn merge_component(program: &mut Program, component: Component) {

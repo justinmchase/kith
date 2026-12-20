@@ -117,12 +117,26 @@ Its scene is `Main`: a `Ping` component root with port `child` filled by
 - `import "specifier" Name Name*;` MUST use Uffda's import list shape.
 - Relative `.kith` specifiers MUST load that file and take the named exports
   from it. The imported components and scenes MUST have been exported by that
-  file. Package and `jsr:` specifiers are not required of this slice.
+  file.
+- A `jsr:@scope/name@range/export` specifier MUST load a Kith program package
+  from JSR. The package version's `kith.jsonc` `exports` MUST map that export
+  (`.` when the specifier names none, else `./<export>`) to a `.kith` file.
+  The loader MUST parse that file and take the named exports, the same way a
+  relative import does. Relative imports in the fetched file MUST resolve
+  against that package version. A package module MUST name further packages
+  with `jsr:` in full. An import map MUST NOT rewrite a `jsr:` specifier.
+- A module name (a specifier starting with `@`) MUST resolve through the
+  nearest `kith.jsonc` `imports` map above the entry file, the same alias
+  rule Uffda uses. A module name no alias covers MUST fail.
+- Versions chosen for `jsr:` imports MUST be recorded in `kith.lock` beside
+  that `kith.jsonc`. Without a project file there is no lockfile.
+- Uffda's package loader MUST NOT resolve these `.kith` imports. That loader
+  supplies compiled `.uff` modules only.
 - A `kith:` specifier MUST resolve to a built-in module, as
   [built-ins](./builtins.spec.md#registration) defines. It is registered with
   the resolver, not fetched, and not a lockfile entry. The import binds a
-  function, a component, a decorator, or a rule. Relative `.kith` imports stay
-  this chapter's module graph.
+  function, a component, a decorator, or a rule. Relative and `jsr:` `.kith`
+  imports stay this chapter's module graph.
 
 ## Syntax tree
 

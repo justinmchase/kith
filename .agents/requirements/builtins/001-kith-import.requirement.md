@@ -25,7 +25,8 @@ Expected behavior:
   local component, scene, function, or rule MUST fail.
 - `kith:Data`, `kith:`, and `kith:fs/promises` MUST fail as an invalid kith
   import specifier. `kith:dns` MUST fail as an unknown built-in module.
-  A `jsr:` specifier MUST still fail as an unsupported import specifier.
+  A specifier that contains `:` and is neither `kith:`, `jsr:`, nor a
+  relative path MUST fail as an unsupported import specifier.
 - `kith parse` MUST NOT load the module. A relative re-export of `Pipe`,
   `bytes`, or `Bytes` MUST stay that kind in the importing file.
 - No new globals. `rand` and `send after` stay as they are.

@@ -84,6 +84,12 @@ component Child {
 GitHub Releases ship the `kith` binary. A language links [`kith-runtime`](https://crates.io/crates/kith-runtime)
 from crates.io; it does not shell out to this binary.
 
+JSR publishes the grammar package `@justinmchase/kith`: `uffda.jsonc`,
+`src/grammar/kith.lang.uff`, and compiled `./bin` artifacts. Another Uffda
+language imports it as `jsr:@justinmchase/kith`. That package is not a
+JavaScript library. `.kith` programs import other `.kith` packages with
+`jsr:` specifiers; those packages export `.kith` files from `kith.jsonc`.
+
 ```sh
 curl -fsSL https://github.com/justinmchase/kith/releases/latest/download/install.sh | bash
 kith --version

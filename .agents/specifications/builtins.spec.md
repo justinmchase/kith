@@ -35,11 +35,11 @@ capitals.
   declaration.
 - An import map MUST NOT rewrite a `kith:` URL. `jsr:` specifiers and relative
   `.kith` specifiers stay as [scenes](./scenes.spec.md#import-and-export)
-  defines them. `jsr:` is not required to load a Kith program.
+  defines them.
 - A specifier that has the `kith:` shape and names no registered module
   (`kith:dns`) MUST fail as an unknown built-in. A specifier that contains
-  `:` and is neither `kith:` nor a relative path MUST fail as an unsupported
-  import specifier.
+  `:` and is neither `kith:`, `jsr:`, nor a relative path MUST fail as an
+  unsupported import specifier.
 - The names after the specifier are the exports to bind. A missing export
   MUST fail resolution. A name that collides with a component, contract,
   decorator, scene, function, or rule already in that file MUST fail

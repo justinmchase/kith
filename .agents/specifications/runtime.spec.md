@@ -106,6 +106,7 @@ is taken on crates.io by an unrelated project.
 | --- | --- | --- |
 | `kith-runtime` | crates.io | check and run a `Program`: the instance tree, mailboxes, turns, host boundary, and the `kith:` modules |
 | `kith` | GitHub Release assets `kith-{version}-{target}` | parse `.kith` source. It embeds the grammar and depends on `kith-runtime` |
+| `@justinmchase/kith` | JSR | import the Kith grammar as `jsr:@justinmchase/kith`. Uffda's resolver loads that `.uff` export and its compiled artifact |
 
 `kith-runtime` holds `ast`, `artifact`, `embed`, `doc`, `codec`, `dispatch`,
 `host`, `interpreter`, and `builtin`. It depends on `uffda-runtime` and
@@ -118,6 +119,18 @@ The CLI package holds `main`, argument parsing, `parse` / `compile`, and the
 grammar build. `kith --version` prints that package version. Parsing `.kith`
 text stays in that package. `kith-runtime` accepts a `Program`, including one
 loaded from `.kith.ast` text.
+
+The JSR package MUST be a grammar package, the same split Uffda uses after
+its Rust cutover. It MUST NOT be a JavaScript or TypeScript library.
+`deno.jsonc` MUST declare the TypeScript export `"."` → `./mod.ts`. That
+module MUST export string constants that name the Rust CLI, crates.io
+`kith-runtime`, and the grammar artifacts. Language exports MUST live in
+`uffda.jsonc`: `"."` maps to `./src/grammar/kith.lang.uff`, and `outDir` is
+`./bin`. The package MUST include `uffda.jsonc`, that `.uff` source, and the
+compiled `bin/` tree so a consumer's `jsr:@justinmchase/kith` import resolves
+through Uffda's `JsrPackages`. Publish MUST use GitHub Actions OIDC and
+`npx jsr publish`. It MUST NOT use a `JSR_TOKEN`. The first publish of a
+version MUST happen when that GitHub Release is published.
 
 These stay inside `kith-runtime` until a later host needs a narrower link:
 
@@ -192,8 +205,10 @@ A language above Kith embeds `.kith` the way Kith embeds `.uff`.
   the body. Sends, spawns, joins, and same-turn stream writes are recorded as
   Kith effects and handed to the dispatcher or the bound stream.
 - Import of one `.kith` file from another is Kith's module graph. Relative
-  specifiers are resolved by Kith. Uffda's resolver remains the resolver of
-  the grammar (`*.uff` / `jsr:`), not of application packages.
+  specifiers and `jsr:` package specifiers are resolved by Kith. Uffda's
+  resolver remains the resolver of the grammar (`*.uff` / `jsr:`). Uffda's
+  package loader supplies compiled `.uff` modules only, so a `.kith`
+  package import MUST NOT go through it.
 
 ## Why this design
 
@@ -470,9 +485,8 @@ two named states; a component MUST NOT declare three `start` states.
 
 - **Artifact layout.** Whether `.kith.ast` files live under Uffda-style
   `outDir/ast/...` paths.
-- **`.kith` imports through Uffda's resolver.** Not required. If a later Uffda
-  change maps extra extensions to artifacts, Kith MAY use it; it MUST NOT block
-  on that.
+- **`.kith` package artifacts.** JSR `.kith` imports load `.kith` source.
+  Whether a later package also ships `.kith.ast` is open.
 - **Closed object patterns** for message shapes. That is an Uffda pattern
   gap, not an actor gap; track it upstream if Kith messages need it.
 - **Host I/O adapters.** A built-in module binds its driver by import.

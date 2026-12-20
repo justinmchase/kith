@@ -47,3 +47,25 @@ fn runtime_package_is_publishable() {
         );
     }
 }
+
+#[test]
+// req:runtime-009
+fn jsr_package_exports_the_kith_grammar() {
+    let deno = manifest("deno.jsonc");
+    assert!(deno.contains("\"name\": \"@justinmchase/kith\""));
+    assert!(deno.contains("\".\": \"./mod.ts\""));
+    assert!(deno.contains("uffda.jsonc"));
+    assert!(deno.contains("src/grammar/**/*.uff"));
+    assert!(deno.contains("\"bin\""));
+    assert!(deno.contains("!bin/"));
+    let project = manifest("uffda.jsonc");
+    assert!(project.contains("\"./src/grammar/kith.lang.uff\""));
+    assert!(project.contains("\"outDir\": \"./bin\""));
+    let notice = manifest("mod.ts");
+    assert!(notice.contains("not a JavaScript library"));
+    let publish = manifest(".github/workflows/publish.yml");
+    assert!(publish.contains("npx jsr publish"));
+    assert!(publish.contains("id-token: write"));
+    assert!(!publish.contains("JSR_TOKEN"));
+    assert!(publish.contains("uffda compile"));
+}
