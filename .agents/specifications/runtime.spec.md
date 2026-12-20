@@ -109,7 +109,7 @@ is taken on crates.io by an unrelated project.
 | `@justinmchase/kith` | JSR | import the Kith grammar as `jsr:@justinmchase/kith`. Uffda's resolver loads that `.uff` export and its compiled artifact |
 
 `kith-runtime` holds `ast`, `artifact`, `embed`, `doc`, `codec`, `dispatch`,
-`host`, `interpreter`, and `builtin`. It depends on `uffda-runtime` and
+`host`, `interpreter`, `reflect`, and `builtin`. It depends on `uffda-runtime` and
 `uffda-heap` at the release tag and matching crates.io version in
 [Reuse](#reuse). It accepts a `Program` value. Parsing `.kith` text and
 embedding `kith.lang.uff` stay in the CLI package. `embed::rust` is the
