@@ -1,6 +1,9 @@
 on:
   post:
     - kind: regexp
+      file: deno.jsonc
+      pattern: '(?<="version": ").*(?=",)'
+    - kind: regexp
       file: VERSION
       pattern: ".+"
     # Package versions: `^` needs the `m` flag (JS has no inline (?m)).

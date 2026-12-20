@@ -44,7 +44,7 @@ The executable name MUST be `kith`. The initial surface MUST be:
   construction init, then drain. `--message` is optional: a root that
   `send self`s from `on init` begins without an inject. `parse` prints
   one file's syntax tree as a Uffda data codec record and MUST NOT resolve
-  imports. `check` and `compile` MUST resolve relative `.kith` imports before
+  imports.   `check` and `compile` MUST resolve relative and `jsr:` `.kith` imports before
   checking. `compile` MUST write a `.kith.ast` data codec artifact. `run` MUST
   print a data codec record of the root component's fields, or of its
   completion when the root has `complete`d. Writes to the
@@ -96,6 +96,9 @@ That library is `kith-runtime`, defined in [runtime](./runtime.spec.md#packages)
   specifies. That embed keeps the original grammar AST and the native
   declaration constructors. It MUST NOT enable Uffda's `embed-languages`
   feature.
+- Publishing that release MUST also publish `@justinmchase/kith` to JSR, as
+  [runtime](./runtime.spec.md#packages) defines. The JSR package is the
+  grammar and its compiled artifacts, not the CLI binary.
 
 ## Deferred commands
 
@@ -112,9 +115,11 @@ language server.
 ## Project file
 
 - A Kith application project MUST be able to name itself without an
-  `uffda.jsonc` at its root. The intended names are `kith.jsonc` and
-  `kith.lock`, with Uffda's project shape (`imports`, `exports`, `languages`,
-  `outDir`).
+  `uffda.jsonc` at its root. The project file is `kith.jsonc` and the
+  lockfile is `kith.lock`, with Uffda's project shape (`imports`, `exports`,
+  `languages`, `outDir`). `imports` maps module names to `jsr:` specifiers.
+  A published program package MUST ship `kith.jsonc` whose `exports` map
+  names to `.kith` files.
 - The grammar crate inside this repository MAY use `uffda.jsonc` so the
   released `uffda` CLI can compile `.uff` sources during the `kith` build.
 - `--config <path>` MUST select a project file regardless of its name.

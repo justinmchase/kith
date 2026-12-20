@@ -24,6 +24,7 @@ Expected behavior:
   rejected.
 - `kith parse` MUST print the importing file's tree and MUST NOT load the
   imported file.
+- `jsr:` `.kith` imports are [scenes-004](../scenes/004-jsr-import.requirement.md).
 
 Postconditions:
 

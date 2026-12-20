@@ -63,6 +63,7 @@ verify it cite it with `req:{id}`.
 - [Nested construction](./scenes/001-nested-construction.requirement.md)
 - [Exported scene is run](./scenes/002-exported-scene-is-run.requirement.md)
 - [Port kind fill](./scenes/003-port-kind.requirement.md)
+- [JSR program imports](./scenes/004-jsr-import.requirement.md)
 
 ## Dispatch
 
@@ -86,6 +87,7 @@ verify it cite it with `req:{id}`.
 - [Library and CLI packages](./runtime/006-packages.requirement.md)
 - [Incremental id](./runtime/007-id.requirement.md)
 - [Embed Kith programs](./runtime/008-embed-kith-ast.requirement.md)
+- [JSR grammar package](./runtime/009-jsr-grammar-package.requirement.md)
 
 ## Grammar
 

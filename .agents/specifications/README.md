@@ -26,14 +26,14 @@ Kith MUST use these primitives rather than redefining them.
 - [Decorators](./decorators.spec.md): decorator declarations and `[Name]`
   attributes on components, contracts, and scenes.
 - [Scenes](./scenes.spec.md): the instance tree, port fills, scene parameters,
-  placing instances, and Uffda-shaped import/export.
+  placing instances, Uffda-shaped import/export, and `jsr:` program packages.
 - [Testing](./testing.spec.md): `[Test]` scenes, fixtures, `kith test`, and
   pass/fail.
 - [Dispatch](./dispatch.spec.md): the runtime that treats components and
   transitions as actors and parallelizes independent work.
 - [Runtime](./runtime.spec.md): the split between Uffda's matcher and Kith's
-  actor interpreter, how the `kith` binary consumes crates.io, and how a
-  higher language embeds `.kith` AST.
+  actor interpreter, how the `kith` binary consumes crates.io, the JSR
+  grammar package, and how a higher language embeds `.kith` AST.
 - [CLI](./cli.spec.md): `parse`, `check`, `compile`, and `run`.
 - [Timers](./timers.spec.md): delayed sends (`send after`); time from a clock
   the checker can replace. The Timer component arms that clock.
