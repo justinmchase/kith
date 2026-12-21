@@ -53,11 +53,20 @@ verify it cite it with `req:{id}`.
 
 ## Reflection
 
-- [Live instance](./reflection/001-live-instance.requirement.md)
-- [Kind declaration](./reflection/002-kind-declaration.requirement.md)
-- [Host observation](./reflection/003-host-observation.requirement.md)
-- [Child tree](./reflection/004-child-tree.requirement.md)
-- [Expression and AST](./reflection/005-expression-ast.requirement.md)
+- [Global reflection callables](./reflection/001-host-callables.requirement.md)
+- [Handler instance bindings](./reflection/002-handler-bindings.requirement.md)
+- [Parent reflects a child](./reflection/003-parent-reflects-child.requirement.md)
+- [Child reflects its parent](./reflection/004-child-reflects-parent.requirement.md)
+- [One-instance snapshot](./reflection/005-snapshot-shape.requirement.md)
+- [One-hop navigation](./reflection/006-one-hop-navigation.requirement.md)
+- [Field-hold cycle](./reflection/007-field-hold-cycle.requirement.md)
+- [Reserved handler names](./reflection/008-reserved-names.requirement.md)
+- [Uncached live reads](./reflection/009-live-uncached.requirement.md)
+- [Host live instance](./reflection/011-live-instance.requirement.md)
+- [Host kind declaration](./reflection/012-kind-declaration.requirement.md)
+- [Host observation](./reflection/013-host-observation.requirement.md)
+- [Host child tree](./reflection/014-child-tree.requirement.md)
+- [Host expression and AST](./reflection/015-expression-ast.requirement.md)
 
 ## Testing
 

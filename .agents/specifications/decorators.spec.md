@@ -33,7 +33,10 @@ capitals.
   decorator as a function.
 - Applying a decorator records presence and metadata. An extension or tool MAY
   read that data later; the decorator itself does no further work.
-  [Reflection](./reflection.spec.md) is the host API that reads it.
+  [Reflection](./reflection.spec.md#snapshot) exposes that metadata on an
+  instance snapshot. Host observation MAY also read it. A later change to
+  decorator metadata MUST say how reflection exposes it, or why it is
+  excluded.
 
 ## Constraints
 

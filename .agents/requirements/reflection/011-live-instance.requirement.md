@@ -1,9 +1,9 @@
 ---
-id: reflection-001
+id: reflection-011
 title: A live instance reflects kind, state, in-scope fields, ports, and metadata
 spec_ref:
   - .agents/specifications/reflection.spec.md#live-instances
-  - .agents/specifications/reflection.spec.md#definitions
+  - .agents/specifications/reflection.spec.md#host-observation
 ---
 
 # Live instance reflection
@@ -32,4 +32,4 @@ Expected behavior:
 
 Postconditions:
 
-- Tests: `tests/reflect.rs` (`req:reflection-001`).
+- Tests: `tests/host_reflect.rs` (`req:reflection-011`).

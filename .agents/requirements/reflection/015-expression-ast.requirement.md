@@ -1,5 +1,5 @@
 ---
-id: reflection-005
+id: reflection-015
 title: Kind reflection keeps handler, field, and pattern AST down to the expression
 spec_ref:
   - .agents/specifications/reflection.spec.md#declarations
@@ -30,4 +30,4 @@ Expected behavior:
 
 Postconditions:
 
-- Tests: `tests/reflect.rs` (`req:reflection-005`).
+- Tests: `tests/host_reflect.rs` (`req:reflection-015`).

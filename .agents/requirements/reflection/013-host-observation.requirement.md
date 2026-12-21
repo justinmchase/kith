@@ -1,8 +1,8 @@
 ---
-id: reflection-003
-title: Reflection is a host observation and does not change a run
+id: reflection-013
+title: Host observation does not change a run
 spec_ref:
-  - .agents/specifications/reflection.spec.md#host-only
+  - .agents/specifications/reflection.spec.md#host-observation
   - .agents/specifications/reflection.spec.md#observation
   - .agents/specifications/dispatch.spec.md#isolation
 ---
@@ -21,9 +21,10 @@ Expected behavior:
   change `heard`, the current state, completion, or prints.
 - Reflecting twice with no intervening turn MUST return the same
   instance observation.
-- The Kith language MUST NOT gain a reflection keyword, a `kith:reflect`
-  module, or a handler callable that reads another instance.
+- The Kith language MUST NOT gain a `kith:reflect` import or a `reflect`
+  keyword. Handler callables are `(reflect I)`, `(parent I)`,
+  `(child I name)`, and `(children I)`, as `reflection-001` defines.
 
 Postconditions:
 
-- Tests: `tests/reflect.rs` (`req:reflection-003`).
+- Tests: `tests/host_reflect.rs` (`req:reflection-013`).

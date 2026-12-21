@@ -77,6 +77,8 @@ capitals.
   that is neither a port nor a field MUST fail that send with a diagnostic.
   A name MUST NOT be both a port and a field; check MUST fail that
   declaration.
+  A field or port MUST NOT be named `this` or `parent`. Check MUST fail
+  that declaration.
 - When `name` is a field, `send to name V` addresses the value that field
   already holds. The send MUST NOT construct an instance and MUST NOT fill
   a port. When that value is an array, the send offers `V` to each element,
@@ -304,6 +306,10 @@ value. Two or more are the array of those values.
 `(print V…)` is `(writeLine stdout V…)`. They MUST NOT complete the
 instance. `kith run` writes those records to process stderr as data codec
 lines so process stdout stays the run result.
+
+Every handler MUST bind `this`, `parent`, and each declared port name as
+instance values, as [reflection](./reflection.spec.md#handler-bindings)
+defines. Those bindings exist only in handler scope.
 
 Uffda globals such as `length` MAY appear in expressions because they are
 pure. An unknown callee MUST fail evaluation.

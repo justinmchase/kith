@@ -1,313 +1,676 @@
-use kith::ast::{ping_program, Statement};
-use kith::interpreter::World;
-use kith::reflect::{reflect_instance, reflect_kind, reflect_program, reflect_tree};
-use kith::Program;
-use serde_json::json;
+use kith::doc::{self, Doc};
+use kith::parse::resolve_program;
+use kith::World;
+use serde_json::{json, Value as Json};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-fn parse_program(source: &str) -> Program {
+fn scratch(source: &str) -> PathBuf {
     static N: AtomicU64 = AtomicU64::new(0);
     let dir = std::env::temp_dir().join(format!(
         "kith-reflect-{}-{}",
         std::process::id(),
         N.fetch_add(1, Ordering::Relaxed)
     ));
-    std::fs::create_dir_all(&dir).expect("scratch");
-    let path = dir.join("main.kith");
-    std::fs::write(&path, source).expect("write");
-    kith::parse::resolve_program(&path).expect("parse")
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("main.kith"), source).unwrap();
+    dir
 }
 
-fn ping_source() -> Program {
-    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("examples/ping.kith");
-    kith::parse::resolve_program(&path).expect("parse ping")
+fn load(source: &str) -> kith::ast::Program {
+    resolve_program(&scratch(source).join("main.kith")).expect("resolve")
 }
 
-fn field_value<'a>(
-    instance: &'a kith::reflect::InstanceReflection,
-    name: &str,
-) -> Option<&'a serde_json::Value> {
-    instance
-        .fields
-        .iter()
-        .find(|field| field.name == name)
-        .map(|field| &field.value)
+fn start(source: &str) -> World {
+    let mut world = World::start(load(source)).expect("start");
+    world.run_until_idle().expect("init");
+    world
+}
+
+fn ping(world: &mut World, n: f64) {
+    world
+        .inject_document(doc::array([doc::symbol("Ping"), doc::number(n)]))
+        .unwrap();
+    world.run_until_idle().unwrap();
+}
+
+fn send(world: &mut World, message: Doc) {
+    world.inject_document(message).unwrap();
+    world.run_until_idle().unwrap();
+}
+
+fn fail_send(world: &mut World, message: Doc) -> String {
+    world.inject_document(message).unwrap();
+    world.run_until_idle().expect_err("turn").message
+}
+
+fn completion(world: &World) -> Json {
+    world
+        .completion(world.root_id())
+        .cloned()
+        .unwrap_or(Json::Null)
+}
+
+const PARENT_REFLECTS_CHILD: &str = r#"
+decorator Tag<name: string> = { kind: "tag", name: name };
+
+[Tag "worker"]
+component Child {
+  start {
+    on down @Ping n:number {
+      send up @Pong n;
+    }
+  }
+}
+
+component Ping {
+  field heard: number = 0;
+  field childKind: string = "";
+  field childTag: string = "";
+  field childPort: string = "";
+  field childState: string = "";
+  field navKind: string = "";
+  field emptyPorts: boolean = false;
+  child: Child;
+
+  start {
+    on down @Ping n:number {
+      childKind -> (reflect child).kind;
+      childTag -> (reflect child).metadata.Tag.name;
+      childPort -> (reflect child).port;
+      childState -> (at (reflect child).states 0);
+      navKind -> (reflect (child this "child")).kind;
+      emptyPorts -> (eq (length (reflect child).ports) 0);
+      send to child @Ping n;
+    }
+    on up @Pong n:number {
+      heard -> n;
+      complete { childKind, childTag, childPort, childState, navKind, emptyPorts, heard };
+    }
+  }
+}
+
+export scene Main {
+  Ping() {
+    child = Child();
+  }
+}
+"#;
+
+const CHILD_REFLECTS_PARENT: &str = r#"
+decorator Tag<name: string> = { kind: "tag", name: name };
+
+component Child {
+  field parentKind: string = "";
+  field parentTag: string = "";
+  field parentPort: string = "";
+  field parentState: string = "";
+  field parentFill: any = null;
+  field selfPort: string = "";
+  field initKind: string = "";
+
+  start {
+    on init {
+      initKind -> (reflect parent).kind;
+    }
+    on down @Ping n:number {
+      parentKind -> (reflect parent).kind;
+      parentTag -> (reflect parent).metadata.Tag.name;
+      parentPort -> (at (reflect parent).ports 0).name;
+      parentState -> (at (reflect parent).states 0);
+      parentFill -> (reflect parent).port;
+      selfPort -> (reflect this).port;
+      send up @Seen parentKind parentTag parentPort parentState parentFill selfPort initKind n;
+    }
+  }
+}
+
+[Tag "root"]
+component Ping {
+  child: Child;
+
+  start {
+    on down @Ping n:number {
+      send to child @Ping n;
+    }
+    on up @Seen parentKind:string parentTag:string parentPort:string parentState:string parentFill:any selfPort:string initKind:string n:number {
+      complete { parentKind, parentTag, parentPort, parentState, parentFill, selfPort, initKind, n };
+    }
+  }
+}
+
+export scene Main {
+  Ping() {
+    child = Child();
+  }
+}
+"#;
+
+const THIS_SNAPSHOT: &str = r#"
+decorator Tag<name: string> = { kind: "tag", name: name };
+
+component Child {
+  start {
+    on down @Ping n:number {
+      send up @Pong n;
+    }
+  }
+}
+
+[Tag "root"]
+component Ping {
+  field kindName: string = "";
+  field tagKind: string = "";
+  field declaredPort: string = "";
+  field startName: string = "";
+  field heard: number = 0;
+  child: Child;
+
+  start {
+    on down @Inspect {
+      kindName -> (reflect this).kind;
+      tagKind -> (reflect this).metadata.Tag.kind;
+      declaredPort -> (at (reflect this).ports 0).name;
+      startName -> (at (reflect this).states 0);
+      send to child @Ping 1;
+    }
+    on up @Pong n:number {
+      heard -> n;
+      complete { kindName, tagKind, declaredPort, startName, heard };
+    }
+  }
+}
+
+export scene Main {
+  Ping() {
+    child = Child();
+  }
+}
+"#;
+
+const NAVIGATE: &str = r#"
+component Leaf {
+  start {
+    on down @Ping n:number {
+      send up @Pong n;
+    }
+  }
+}
+
+component Child {
+  leaf: Leaf;
+
+  start {
+    on down @Ping n:number {
+      send to leaf @Ping n;
+    }
+    on up @Pong n:number {
+      send up @Pong n;
+    }
+  }
+}
+
+component Ping {
+  field leafKind: string = "";
+  field childPortDecl: string = "";
+  field childPorts: number = 0;
+  field kids: number = 0;
+  field childKids: number = 0;
+  field leafKids: number = 0;
+  field rootParent: any = false;
+  child: Child;
+
+  start {
+    on down @Inspect {
+      leafKind -> (reflect (child child "leaf")).kind;
+      childPortDecl -> (at (reflect child).ports 0).name;
+      childKids -> (length (children child));
+      kids -> (length (children this));
+      leafKids -> (length (children (child child "leaf")));
+      rootParent -> (parent this);
+      complete { leafKind, childPortDecl, childKids, kids, leafKids, rootParent };
+    }
+  }
+}
+
+export scene Main {
+  Ping() {
+    child = Child() {
+      leaf = Leaf();
+    };
+  }
+}
+"#;
+
+const SNAPSHOT_OMITS_CHILDREN: &str = r#"
+component Leaf {
+  start {}
+}
+
+component Child {
+  field n: number = 0;
+  leaf: Leaf;
+  start {}
+}
+
+component Ping {
+  child: Child;
+  start {
+    on down @Inspect {
+      complete (reflect child);
+    }
+  }
+}
+
+export scene Main {
+  Ping() {
+    child = Child() {
+      leaf = Leaf();
+    };
+  }
+}
+"#;
+
+const FIELD_HOLD: &str = r#"
+component One {
+  field back: any = null;
+  start {
+    on down @Link {
+      back -> parent;
+      send up @Linked;
+    }
+  }
+}
+
+component Box {
+  field one: any = null;
+  start {
+    on down @See {
+      send to one @Link;
+    }
+    on up @Linked {
+      complete {
+        heldKind: (reflect one).kind,
+        holderKind: (reflect (reflect one).fields.back).kind,
+        heldKids: (length (children one)),
+        heldPort: (reflect one).port
+      };
+    }
+  }
+}
+
+export scene Main {
+  Box()
+}
+"#;
+
+const SCOPED_AND_GOTO: &str = r#"
+component Probe {
+  field total: number = 0;
+  field note: number = 1 {
+    in Open write
+  }
+  start Idle {
+    on down @Go {
+      goto Open;
+    }
+  }
+  state Open {
+    on down @See {
+      complete {
+        state: (reflect this).state,
+        first: (at (reflect this).states 0),
+        second: (at (reflect this).states 1),
+        hasNote: (eq (reflect this).fields.note 1),
+        idleHasNote: false
+      };
+    }
+  }
+}
+export scene Main { Probe() }
+"#;
+
+const LIVE_READS: &str = r#"
+component Probe {
+  field n: number = 0;
+  field first: number = 0;
+  field second: number = 0;
+  start {
+    on down @Bump {
+      first -> (reflect this).fields.n;
+      n -> 1;
+      second -> (reflect this).fields.n;
+      complete { first, second, n };
+    }
+  }
+}
+
+export scene Main { Probe() }
+"#;
+
+const ROOT_PARENT: &str = r#"
+component Probe {
+  start {
+    on down @See {
+      complete { parentIsNull: (eq parent null), navNull: (eq (parent this) null) };
+    }
+    on down @Bad {
+      complete (reflect parent);
+    }
+  }
+}
+
+export scene Main { Probe() }
+"#;
+
+const BAD_REFLECT: &str = r#"
+component Probe {
+  start {
+    on down @Number {
+      complete (reflect 1);
+    }
+    on down @Null {
+      complete (reflect null);
+    }
+    on down @Port {
+      complete (child this "missing");
+    }
+  }
+}
+
+export scene Main { Probe() }
+"#;
+
+const NO_IMPORT: &str = r#"
+component Probe {
+  start {
+    on down @See {
+      complete { kind: (reflect this).kind, imported: false };
+    }
+  }
+}
+
+export scene Main { Probe() }
+"#;
+
+const ON_INIT_PARENT: &str = r#"
+component Child {
+  field initParent: string = "";
+  start {
+    on init {
+      initParent -> (reflect parent).kind;
+      send up @Ready initParent;
+    }
+  }
+}
+
+component Ping {
+  child: Child;
+  start {
+    on up @Ready name:string {
+      complete { initParent: name };
+    }
+  }
+}
+
+export scene Main {
+  Ping() {
+    child = Child();
+  }
+}
+"#;
+
+const RESERVED_FIELD: &str = r#"
+component Probe {
+  field this: number = 0;
+  start {}
+}
+export scene Main { Probe() }
+"#;
+
+const RESERVED_PORT: &str = r#"
+component Kid { start {} }
+component Probe {
+  parent: Kid;
+  start {}
+}
+export scene Main {
+  Probe() { parent = Kid(); }
+}
+"#;
+
+const HANDLER_ROUTES: &str = r#"
+component Probe {
+  field fromDown: string = "";
+  field fromSelf: string = "";
+  field fromElse: string = "";
+  start {
+    on down @Down {
+      fromDown -> (reflect this).kind;
+      send self @Self;
+    }
+    on self @Self {
+      fromSelf -> (reflect this).kind;
+      send self @Other;
+    }
+    else {
+      fromElse -> (reflect this).kind;
+      complete { fromDown, fromSelf, fromElse };
+    }
+  }
+}
+
+export scene Main { Probe() }
+"#;
+
+#[test]
+// req:reflection-001 req:reflection-003
+fn parent_handler_reflects_child_without_import() {
+    let mut world = start(PARENT_REFLECTS_CHILD);
+    ping(&mut world, 7.0);
+    assert_eq!(
+        completion(&world),
+        json!({
+            "childKind": "Child",
+            "childTag": "worker",
+            "childPort": "child",
+            "childState": "Start",
+            "navKind": "Child",
+            "emptyPorts": true,
+            "heard": 7.0
+        })
+    );
 }
 
 #[test]
 // req:reflection-001
-fn live_instance_reflects_kind_state_fields_ports_and_metadata() {
-    let mut world = World::start(ping_program()).expect("start");
-    let root = world.root_id();
-    let child = world.child(root, "child").expect("child port");
-
-    let ping = reflect_instance(&world, root).expect("root");
-    assert_eq!(ping.kind, "Ping");
-    assert_eq!(ping.state, "Idle");
-    assert_eq!(field_value(&ping, "heard"), Some(&json!(0.0)));
-    let port = ping
-        .ports
-        .iter()
-        .find(|port| port.name == "child")
-        .expect("port child");
-    assert_eq!(port.component, "Child");
-    assert_eq!(port.child, Some(child));
-
-    let reflected_child = reflect_instance(&world, child).expect("child");
-    assert_eq!(reflected_child.kind, "Child");
-    assert_eq!(reflected_child.parent, Some(root));
-
-    world
-        .inject_document(kith::doc::array([
-            kith::doc::symbol("Ping"),
-            kith::doc::number(7.0),
-        ]))
-        .unwrap();
-    world.run_until_idle().unwrap();
-    let after = world.reflect_instance(root).expect("root after ping");
-    assert_eq!(field_value(&after, "heard"), Some(&json!(7.0)));
-
-    assert!(reflect_instance(&world, kith::ActorId(999)).is_none());
-
-    let decorated = parse_program(
-        r#"
-export Box;
-export Main;
-decorator Logged = { kind: "logged" };
-[Logged]
-component Box {
-  start {
-    on any {}
-  }
-}
-export scene Main { Box(); }
-"#,
-    );
-    let world = World::start(decorated).expect("decorated start");
-    let box_instance = world.reflect_instance(world.root_id()).expect("Box");
+fn reflect_needs_no_import_and_rejects_non_instances() {
+    let mut world = start(NO_IMPORT);
+    send(&mut world, doc::symbol("See"));
     assert_eq!(
-        box_instance.metadata.get("Logged"),
-        Some(&json!({ "kind": "logged" }))
+        completion(&world),
+        json!({ "kind": "Probe", "imported": false })
     );
+
+    let mut bad = start(BAD_REFLECT);
+    let number = fail_send(&mut bad, doc::symbol("Number"));
+    assert!(number.contains("instance"), "{number}");
+
+    let mut bad = start(BAD_REFLECT);
+    let null = fail_send(&mut bad, doc::symbol("Null"));
+    assert!(null.contains("instance"), "{null}");
+
+    let mut bad = start(BAD_REFLECT);
+    let port = fail_send(&mut bad, doc::symbol("Port"));
+    assert!(port.contains("unknown port"), "{port}");
+}
+
+#[test]
+// req:reflection-002 req:reflection-004
+fn child_handler_reflects_parent_including_init() {
+    let mut world = start(CHILD_REFLECTS_PARENT);
+    ping(&mut world, 7.0);
+    assert_eq!(
+        completion(&world),
+        json!({
+            "parentKind": "Ping",
+            "parentTag": "root",
+            "parentPort": "child",
+            "parentState": "Start",
+            "parentFill": null,
+            "selfPort": "child",
+            "initKind": "Ping",
+            "n": 7.0
+        })
+    );
+
+    let world = start(ON_INIT_PARENT);
+    assert_eq!(completion(&world), json!({ "initParent": "Ping" }));
 }
 
 #[test]
 // req:reflection-002
-fn kind_reflection_reports_ports_fields_states_and_metadata() {
-    let prepared = World::prepare(ping_source()).expect("prepare");
-    let ping = reflect_kind(&prepared, "Ping").expect("Ping");
-    assert_eq!(ping.name, "Ping");
-    assert!(ping.fields.iter().any(|field| field.name == "heard"));
-    let port = ping
-        .ports
-        .iter()
-        .find(|port| port.name == "child")
-        .expect("port");
-    assert_eq!(port.component, "Child");
-    assert!(ping.states.iter().any(|state| state.start));
-    assert!(ping.states.iter().any(|state| !state.handlers.is_empty()));
-
-    let decorated = World::prepare(parse_program(
-        r#"
-export Box;
-export Main;
-decorator Logged = { kind: "logged" };
-decorator Tag<name: string> = { kind: "tag", name: name };
-[Logged]
-[Tag "net"]
-component Box {
-  start {
-    on any {}
-  }
-}
-export scene Main { Box(); }
-"#,
-    ))
-    .expect("prepare decorated");
-    let box_kind = reflect_kind(&decorated, "Box").expect("Box");
+fn every_handler_route_sees_this() {
+    let mut world = start(HANDLER_ROUTES);
+    send(&mut world, doc::symbol("Down"));
     assert_eq!(
-        box_kind.metadata.get("Logged"),
-        Some(&json!({ "kind": "logged" }))
+        completion(&world),
+        json!({
+            "fromDown": "Probe",
+            "fromSelf": "Probe",
+            "fromElse": "Probe"
+        })
     );
-    assert_eq!(
-        box_kind.metadata.get("Tag"),
-        Some(&json!({ "kind": "tag", "name": "net" }))
-    );
-
-    let program = reflect_program(&prepared);
-    assert!(program.components.iter().any(|kind| kind.name == "Ping"));
-    assert!(program.components.iter().any(|kind| kind.name == "Child"));
-    assert!(reflect_kind(&prepared, "Missing").is_none());
-}
-
-#[test]
-// req:reflection-003
-fn reflection_does_not_change_a_run() {
-    let world = World::start(ping_program()).expect("start");
-    let root = world.root_id();
-    let before_heard = world.field(root, "heard").cloned();
-    let before_state = world.state(root).map(str::to_string);
-    let before_prints = world.prints().to_vec();
-    let before_completed = world.completed(root);
-
-    let first = world.reflect_tree().expect("tree");
-    let _ = world.reflect_program();
-    let _ = world.reflect_kind("Ping");
-    let _ = world.reflect_instance(world.child(root, "child").expect("child"));
-    let second = world.reflect_tree().expect("tree again");
-
-    assert_eq!(first, second);
-    assert_eq!(world.field(root, "heard").cloned(), before_heard);
-    assert_eq!(world.state(root).map(str::to_string), before_state);
-    assert_eq!(world.prints(), before_prints.as_slice());
-    assert_eq!(world.completed(root), before_completed);
-
-    let reflect_import = parse_program_result(
-        r#"
-import "kith:reflect" reflect;
-component Box { start { on any {} } }
-export scene Main { Box(); }
-"#,
-    );
-    assert!(
-        reflect_import.is_err(),
-        "kith:reflect must not be a built-in module"
-    );
-}
-
-fn parse_program_result(source: &str) -> Result<Program, kith::Error> {
-    static N: AtomicU64 = AtomicU64::new(0);
-    let dir = std::env::temp_dir().join(format!(
-        "kith-reflect-err-{}-{}",
-        std::process::id(),
-        N.fetch_add(1, Ordering::Relaxed)
-    ));
-    std::fs::create_dir_all(&dir).expect("scratch");
-    let path = dir.join("main.kith");
-    std::fs::write(&path, source).expect("write");
-    kith::parse::resolve_program(&path)
 }
 
 #[test]
 // req:reflection-004
-fn child_tree_includes_port_and_unnamed_children() {
-    let program = parse_program(
-        r#"
-component Child {
-  start { on any {} }
-}
-component Other {
-  start { on any {} }
-}
-component Parent {
-  child: Child;
-  start { on any {} }
-}
-export scene Main {
-  Parent() {
-    child = Child();
-    Other();
-  }
-}
-"#,
+fn root_parent_is_null_and_reflect_parent_fails() {
+    let mut world = start(ROOT_PARENT);
+    send(&mut world, doc::symbol("See"));
+    assert_eq!(
+        completion(&world),
+        json!({ "parentIsNull": true, "navNull": true })
     );
-    let world = World::start(program).expect("start");
-    let root = world.reflect_tree().expect("tree");
-    assert_eq!(root.kind, "Parent");
-    assert_eq!(root.children.len(), 2);
 
-    let port_child = root
-        .children
-        .iter()
-        .find(|child| child.port.as_deref() == Some("child"))
-        .expect("port child");
-    assert_eq!(port_child.kind, "Child");
-
-    let unnamed = root
-        .children
-        .iter()
-        .find(|child| child.port.is_none())
-        .expect("unnamed child");
-    assert_eq!(unnamed.kind, "Other");
-
-    let tree = reflect_tree(&world).expect("nested");
-    let kinds: Vec<_> = tree
-        .children
-        .iter()
-        .map(|child| child.kind.as_str())
-        .collect();
-    assert!(kinds.contains(&"Child"));
-    assert!(kinds.contains(&"Other"));
+    let mut world = start(ROOT_PARENT);
+    let err = fail_send(&mut world, doc::symbol("Bad"));
+    assert!(err.contains("instance"), "{err}");
 }
 
 #[test]
 // req:reflection-005
-fn kind_reflection_keeps_expression_and_pattern_ast() {
-    let prepared = World::prepare(ping_program()).expect("prepare");
-    let ping = reflect_kind(&prepared, "Ping").expect("Ping");
-    let heard = ping
-        .fields
-        .iter()
-        .find(|field| field.name == "heard")
-        .expect("heard");
-    assert_eq!(heard.init, Some(json!({"kind": "number", "value": 0})));
-
-    let start = ping.states.iter().find(|state| state.start).expect("start");
-    let send = start
-        .handlers
-        .iter()
-        .find(|handler| {
-            handler
-                .body
-                .iter()
-                .any(|statement| matches!(statement, Statement::SendTo { .. }))
+fn this_snapshot_reads_metadata_ports_and_states() {
+    let mut world = start(THIS_SNAPSHOT);
+    send(&mut world, doc::symbol("Inspect"));
+    assert_eq!(
+        completion(&world),
+        json!({
+            "kindName": "Ping",
+            "tagKind": "tag",
+            "declaredPort": "child",
+            "startName": "Start",
+            "heard": 1.0
         })
-        .expect("send handler");
-    assert_eq!(
-        send.pattern.get("kind").and_then(|kind| kind.as_str()),
-        Some("then")
     );
-    match &send.body[0] {
-        Statement::SendTo { port, message, .. } => {
-            assert_eq!(port, "child");
-            assert!(message.get("kind").is_some(), "{message}");
-        }
-        other => panic!("expected sendTo, got {other:?}"),
-    }
-
-    let parsed = World::prepare(ping_source()).expect("parsed ping");
-    let parsed_ping = reflect_kind(&parsed, "Ping").expect("Ping");
-    let parsed_heard = parsed_ping
-        .fields
-        .iter()
-        .find(|field| field.name == "heard")
-        .expect("heard");
-    let init = parsed_heard.init.as_ref().expect("init AST");
-    assert_eq!(
-        init.get("kind").and_then(|kind| kind.as_str()),
-        Some("number")
-    );
-
-    let scoped = World::start(parse_program(
-        r#"
-component Box {
-  field total: number = 0;
-  field note: number? = null {
-    in Open write
-  }
-  start Idle {
-    on down @Go { goto Open; }
-  }
-  state Open {}
 }
-export scene Main { Box(); }
-"#,
-    ))
-    .expect("scoped start");
-    let idle = scoped.reflect_tree().expect("idle");
-    assert!(idle.fields.iter().any(|field| field.name == "total"));
-    assert!(idle.fields.iter().all(|field| field.name != "note"));
-    let kind = scoped.reflect_kind("Box").expect("Box kind");
-    assert!(kind.fields.iter().any(|field| field.name == "note"));
+
+#[test]
+// req:reflection-005
+fn snapshot_omits_children_and_keeps_live_fields() {
+    let mut world = start(SNAPSHOT_OMITS_CHILDREN);
+    send(&mut world, doc::symbol("Inspect"));
+    let snap = completion(&world);
+    assert_eq!(snap["kind"], json!("Child"));
+    assert_eq!(snap["state"], json!("Start"));
+    assert_eq!(snap["states"], json!(["Start"]));
+    assert_eq!(snap["completed"], json!(false));
+    assert_eq!(snap["port"], json!("child"));
+    assert_eq!(snap["fields"]["n"], json!(0.0));
+    assert_eq!(
+        snap["ports"],
+        json!([{ "name": "leaf", "component": "Leaf" }])
+    );
+    assert!(snap.get("children").is_none(), "{snap}");
+    assert!(snap.get("parent").is_none(), "{snap}");
+    assert!(snap.get("id").is_none(), "{snap}");
+}
+
+#[test]
+// req:reflection-006
+fn navigation_is_one_hop() {
+    let mut world = start(NAVIGATE);
+    send(&mut world, doc::symbol("Inspect"));
+    assert_eq!(
+        completion(&world),
+        json!({
+            "leafKind": "Leaf",
+            "childPortDecl": "leaf",
+            "childKids": 1.0,
+            "kids": 1.0,
+            "leafKids": 0.0,
+            "rootParent": null
+        })
+    );
+}
+
+#[test]
+// req:reflection-007
+fn field_hold_cycle_is_not_expanded() {
+    let mut world = start(FIELD_HOLD);
+    let root = world.root_id();
+    world.hold_field_instance(root, "one", "One").expect("hold");
+    world.run_until_idle().unwrap();
+    send(&mut world, doc::symbol("See"));
+    assert_eq!(
+        completion(&world),
+        json!({
+            "heldKind": "One",
+            "holderKind": "Box",
+            "heldKids": 0.0,
+            "heldPort": null
+        })
+    );
+}
+
+#[test]
+// req:reflection-008
+fn check_rejects_this_and_parent_names() {
+    let field = World::check(&load(RESERVED_FIELD))
+        .expect_err("field this")
+        .to_string();
+    assert!(field.contains("reserved"), "{field}");
+    let port = World::check(&load(RESERVED_PORT))
+        .expect_err("port parent")
+        .to_string();
+    assert!(port.contains("reserved"), "{port}");
+}
+
+#[test]
+// req:reflection-005
+fn snapshot_hides_out_of_scope_fields_and_keeps_declared_states() {
+    let mut world = start(SCOPED_AND_GOTO);
+    send(&mut world, doc::symbol("Go"));
+    send(&mut world, doc::symbol("See"));
+    assert_eq!(
+        completion(&world),
+        json!({
+            "state": "Open",
+            "first": "Idle",
+            "second": "Open",
+            "hasNote": true,
+            "idleHasNote": false
+        })
+    );
+}
+
+#[test]
+// req:reflection-009
+fn live_reads_are_not_cached_inside_one_handler() {
+    let mut world = start(LIVE_READS);
+    send(&mut world, doc::symbol("Bump"));
+    assert_eq!(
+        completion(&world),
+        json!({ "first": 0.0, "second": 1.0, "n": 1.0 })
+    );
 }

@@ -1486,6 +1486,7 @@ impl World {
                     bindings.entry(name.clone()).or_insert(value.clone());
                 }
                 bind_world(&mut bindings);
+                self.bind_handler_instances(id, &component, &mut bindings);
                 self.begin_contract_turn(id, &component, message, route)?;
                 let result = self.run_statements(id, &handler.body, &bindings);
                 if let Some(instance) = self.instances.get_mut(&id) {
@@ -2005,7 +2006,10 @@ impl World {
     }
 
     fn eval(&mut self, expression: &Json, bindings: &HashMap<String, Doc>) -> Result<Doc, Error> {
-        match self.eval_slot(expression, bindings)? {
+        // Uffda reserves `this` as the evaluation subject. Handler `this` is
+        // the instance binding, so rewrite it before Uffda sees the tree.
+        let expression = rewrite_handler_this(expression);
+        match self.eval_slot(&expression, bindings)? {
             Slot::Ready(value) => Ok(value),
             Slot::Async { .. } => Err(Error::new("async callee is only legal as a send payload")),
         }
@@ -2039,6 +2043,9 @@ impl World {
                 }
                 "random" | "uniform" | "bernoulli" | "normal" | "id" => {
                     return Ok(Slot::Ready(self.host_draw(name, args, bindings)?));
+                }
+                "reflect" | "parent" | "child" | "children" => {
+                    return Ok(Slot::Ready(self.host_reflect(name, args, bindings)?));
                 }
                 "write" | "writeLine" | "print" => {
                     let value = self.eval_write(name, args, bindings)?;
@@ -2700,6 +2707,180 @@ impl World {
         Ok(doc::string(text))
     }
 
+    fn bind_handler_instances(
+        &self,
+        id: ActorId,
+        component: &Component,
+        bindings: &mut HashMap<String, Doc>,
+    ) {
+        let this = instance_ref(id);
+        bindings.insert("this".into(), this.clone());
+        bindings.insert("$kithThis".into(), this);
+        let parent = self
+            .instances
+            .get(&id)
+            .and_then(|instance| instance.parent)
+            .filter(|parent| self.instances.contains_key(parent));
+        bindings.insert(
+            "parent".into(),
+            parent.map(instance_ref).unwrap_or_else(doc::null),
+        );
+        for port in &component.ports {
+            let value = self
+                .child(id, &port.name)
+                .map(instance_ref)
+                .unwrap_or_else(doc::null);
+            bindings.insert(port.name.clone(), value);
+        }
+    }
+
+    fn host_reflect(
+        &mut self,
+        name: &str,
+        args: &[Json],
+        bindings: &HashMap<String, Doc>,
+    ) -> Result<Doc, Error> {
+        match name {
+            "reflect" => {
+                let [only] = args else {
+                    return Err(Error::new("reflect expected one instance"));
+                };
+                let value = self.eval(only, bindings)?;
+                let id = self.require_instance(&value, "reflect")?;
+                self.reflect_snapshot(id)
+            }
+            "parent" => {
+                let [only] = args else {
+                    return Err(Error::new("parent expected one instance"));
+                };
+                let value = self.eval(only, bindings)?;
+                let id = self.require_instance(&value, "parent")?;
+                Ok(self.parent_instance(id))
+            }
+            "child" => {
+                let [instance, port] = args else {
+                    return Err(Error::new("child expected an instance and a port name"));
+                };
+                let value = self.eval(instance, bindings)?;
+                let id = self.require_instance(&value, "child")?;
+                let port = self.eval(port, bindings)?;
+                let Some(name) = doc::as_str(&port) else {
+                    return Err(Error::new("child expected a port name"));
+                };
+                self.child_named(id, &name)
+            }
+            "children" => {
+                let [only] = args else {
+                    return Err(Error::new("children expected one instance"));
+                };
+                let value = self.eval(only, bindings)?;
+                let id = self.require_instance(&value, "children")?;
+                Ok(doc::array(
+                    self.select_children(id).into_iter().map(instance_ref),
+                ))
+            }
+            _ => Err(Error::new(format!("unknown built-in function {name}"))),
+        }
+    }
+
+    fn require_instance(&self, value: &Doc, callable: &str) -> Result<ActorId, Error> {
+        let Some(id) = instance_id(value) else {
+            return Err(Error::new(format!("{callable} expected an instance")));
+        };
+        if !self.instances.contains_key(&id) {
+            return Err(Error::new(format!("{callable} expected a live instance")));
+        }
+        Ok(id)
+    }
+
+    fn parent_instance(&self, id: ActorId) -> Doc {
+        self.instances
+            .get(&id)
+            .and_then(|instance| instance.parent)
+            .filter(|parent| self.instances.contains_key(parent))
+            .map(instance_ref)
+            .unwrap_or_else(doc::null)
+    }
+
+    fn child_named(&self, id: ActorId, name: &str) -> Result<Doc, Error> {
+        let kind = self
+            .instances
+            .get(&id)
+            .map(|instance| instance.kind.as_str())
+            .ok_or_else(|| Error::new("child expected a live instance"))?;
+        let declared = self
+            .program
+            .component(kind)
+            .is_some_and(|component| component.ports.iter().any(|port| port.name == name));
+        if !declared {
+            return Err(Error::new(format!("unknown port {name}")));
+        }
+        self.child(id, name)
+            .map(instance_ref)
+            .ok_or_else(|| Error::new(format!("unfilled port {name}")))
+    }
+
+    fn fill_port(&self, id: ActorId) -> Doc {
+        let Some(parent) = self.instances.get(&id).and_then(|instance| instance.parent) else {
+            return doc::null();
+        };
+        let Some(parent_state) = self.instances.get(&parent) else {
+            return doc::null();
+        };
+        parent_state
+            .children
+            .iter()
+            .find(|child| child.id == id)
+            .and_then(|child| child.key.clone())
+            .map(doc::string)
+            .unwrap_or_else(doc::null)
+    }
+
+    fn reflect_snapshot(&self, id: ActorId) -> Result<Doc, Error> {
+        let instance = self
+            .instances
+            .get(&id)
+            .ok_or_else(|| Error::new("reflect expected a live instance"))?;
+        let component = self
+            .program
+            .component(&instance.kind)
+            .ok_or_else(|| Error::new(format!("unknown kind {}", instance.kind)))?;
+        let states = doc::array(
+            component
+                .states
+                .iter()
+                .map(|state| doc::string(&state.name)),
+        );
+        let ports = doc::array(component.ports.iter().map(|port| {
+            doc::object([
+                ("name", doc::string(&port.name)),
+                ("component", doc::string(&port.component)),
+            ])
+        }));
+        let fulfills = doc::array(component.fulfills.iter().map(|name| doc::string(name)));
+        let mut metadata = Vec::new();
+        for (name, value) in &component.metadata {
+            metadata.push((name.clone(), doc::from_json(value)?));
+        }
+        let mut fields = Vec::new();
+        for field in &component.fields {
+            if let Some(value) = instance.fields.get(&field.name) {
+                fields.push((field.name.clone(), value.clone()));
+            }
+        }
+        Ok(doc::object([
+            ("kind", doc::string(&instance.kind)),
+            ("state", doc::string(&instance.state)),
+            ("states", states),
+            ("completed", doc::boolean(instance.completed)),
+            ("metadata", doc::object(metadata)),
+            ("fields", doc::object(fields)),
+            ("fulfills", fulfills),
+            ("port", self.fill_port(id)),
+            ("ports", ports),
+        ]))
+    }
+
     fn one_number(
         &mut self,
         name: &str,
@@ -2769,7 +2950,16 @@ impl World {
 fn is_value_callable(name: &str) -> bool {
     matches!(
         name,
-        "rand" | "random" | "uniform" | "bernoulli" | "normal" | "id"
+        "rand"
+            | "random"
+            | "uniform"
+            | "bernoulli"
+            | "normal"
+            | "id"
+            | "reflect"
+            | "parent"
+            | "child"
+            | "children"
     )
 }
 
@@ -2829,6 +3019,27 @@ fn rand_args(expression: &Json) -> Option<(&Json, &Json)> {
     match invocation_args(expression) {
         [lo, hi] => Some((lo, hi)),
         _ => None,
+    }
+}
+
+fn rewrite_handler_this(expression: &Json) -> Json {
+    match expression {
+        Json::Array(items) => Json::Array(items.iter().map(rewrite_handler_this).collect()),
+        Json::Object(map) => {
+            if map.get("kind").and_then(Json::as_str) == Some("reference")
+                && map.get("name").and_then(Json::as_str) == Some("this")
+            {
+                let mut rewritten = map.clone();
+                rewritten.insert("name".into(), Json::String("$kithThis".into()));
+                return Json::Object(rewritten);
+            }
+            let mut out = serde_json::Map::new();
+            for (key, value) in map {
+                out.insert(key.clone(), rewrite_handler_this(value));
+            }
+            Json::Object(out)
+        }
+        other => other.clone(),
     }
 }
 
@@ -4021,13 +4232,31 @@ pub(crate) fn field_in_state(field: &Field, state: &str) -> bool {
     field_clause(field, state).is_some()
 }
 
+fn reserved_handler_name(name: &str) -> bool {
+    name == "this" || name == "parent"
+}
+
 fn check_field_port_names(component: &Component) -> Result<(), Error> {
     let fields: HashSet<&str> = component
         .fields
         .iter()
         .map(|field| field.name.as_str())
         .collect();
+    for field in &component.fields {
+        if reserved_handler_name(&field.name) {
+            return Err(Error::new(format!(
+                "field {} is reserved on {}",
+                field.name, component.name
+            )));
+        }
+    }
     for port in &component.ports {
+        if reserved_handler_name(&port.name) {
+            return Err(Error::new(format!(
+                "port {} is reserved on {}",
+                port.name, component.name
+            )));
+        }
         if fields.contains(port.name.as_str()) {
             return Err(Error::new(format!(
                 "{} is both a field and a port on {}",
