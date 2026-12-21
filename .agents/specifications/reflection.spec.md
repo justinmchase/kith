@@ -21,7 +21,7 @@ capitals.
 - **Instance value**: the opaque hold a field, `send to`, or handler binding
   already uses for one running instance. It is not a program-visible
   identity. A program MUST NOT read a runtime-minted identity from that
-  hold.
+  hold, including a `seal` or any other runtime token.
 - **Reflection snapshot**: the object `(reflect I)` returns for one instance.
   It is not a nested tree and not a World persistence snapshot.
 - **Handler instance binding**: `this`, `parent`, or a port name, bound in
@@ -61,8 +61,10 @@ capitals.
   MUST fail. The same instance-value rule applies to `(parent I)`,
   `(child I name)`, and `(children I)`.
 - `(reflect I)` MUST NOT mint or return a program-visible identity.
-- An instance hold MUST NOT expose a readable runtime id. Completing
-  `this` MUST NOT include that id. `this.id` MUST NOT be that id.
+- An instance hold MUST NOT expose a readable runtime id or any other
+  runtime-minted identity. Completing `this` MUST NOT include that
+  identity. `this.id` MUST NOT be that id. `this.seal` MUST be
+  unreadable.
 
 ### Handler bindings
 
@@ -169,10 +171,11 @@ capitals.
 - A turn MUST NOT reflect an arbitrary instance it cannot name through
   those bindings and one-hop navigation.
 - A handler MUST NOT invent an instance from a host handle or a runtime
-  identity. A reconstructed `{ kind, id }` object MUST fail, even when
-  that id is already nameable. Only a genuine instance value from `this`,
-  `parent`, a port binding, a field hold, or a navigation result MAY be
-  reflected or navigated.
+  identity. A reconstructed object MUST fail, including `{ kind, id }`
+  and `{ kind, seal }`, even when that identity matches a nameable
+  instance. A hardcoded seal MUST fail. Only a genuine instance value
+  from `this`, `parent`, a port binding, a field hold, or a navigation
+  result MAY be reflected or navigated.
 - An unnamed child is not nameable until `(children I)` returns it. A
   parent MUST NOT reflect an unnamed child by forging its id, and MUST
   NOT reflect it before navigation returns that instance.

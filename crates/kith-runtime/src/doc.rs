@@ -57,6 +57,17 @@ pub fn array(items: impl IntoIterator<Item = Doc>) -> Doc {
     DataDocument::from_nodes(nodes, root, DataLimits::default()).expect("array document")
 }
 
+pub fn set(items: impl IntoIterator<Item = Doc>) -> Doc {
+    let mut nodes = Vec::new();
+    let mut indexes = Vec::new();
+    for item in items {
+        indexes.push(append(&mut nodes, item));
+    }
+    let root = nodes.len();
+    nodes.push(DataNode::Set(indexes));
+    DataDocument::from_nodes(nodes, root, DataLimits::default()).expect("set document")
+}
+
 pub fn object<K: AsRef<str>>(entries: impl IntoIterator<Item = (K, Doc)>) -> Doc {
     let mut nodes = Vec::new();
     let mut pairs = Vec::new();

@@ -651,13 +651,33 @@ component Probe {
       complete (reflect { kind: (symbol "kith.instance"), id: 2 });
     }
     on down @Hold {
-      complete { hasId: (has this "id"), childHasId: (has child "id") };
+      complete {
+        hasId: (has this "id"),
+        childHasId: (has child "id"),
+        hasSeal: (has this "seal"),
+        childHasSeal: (has child "seal")
+      };
     }
     on down @Show {
       complete this;
     }
     on down @ReadId {
       complete this.id;
+    }
+    on down @ReadSeal {
+      complete this.seal;
+    }
+    on down @ForgeSeal {
+      complete (reflect {
+        kind: (symbol "kith.instance"),
+        seal: "d9a0dc1bdfefe2be"
+      });
+    }
+    on down @ForgeThisSeal {
+      complete (reflect {
+        kind: (symbol "kith.instance"),
+        seal: "cde74c414be8b8ac"
+      });
     }
   }
 }
@@ -681,6 +701,12 @@ component Probe {
   start {
     on down @Forge {
       complete (reflect { kind: (symbol "kith.instance"), id: 2 });
+    }
+    on down @ForgeSeal {
+      complete (reflect {
+        kind: (symbol "kith.instance"),
+        seal: "d9a0dc1bdfefe2be"
+      });
     }
     on down @Kids {
       complete {
@@ -1002,8 +1028,21 @@ fn reflect_rejects_invented_and_unnamed_instances() {
     send(&mut world, doc::symbol("Hold"));
     assert_eq!(
         completion(&world),
-        json!({ "hasId": false, "childHasId": false })
+        json!({
+            "hasId": false,
+            "childHasId": false,
+            "hasSeal": false,
+            "childHasSeal": false
+        })
     );
+
+    let mut world = start(NAMED_ONLY);
+    let sealed = fail_send(&mut world, doc::symbol("ForgeSeal"));
+    assert_eq!(sealed, "reflect expected an instance");
+
+    let mut world = start(NAMED_ONLY);
+    let hardcoded = fail_send(&mut world, doc::symbol("ForgeThisSeal"));
+    assert_eq!(hardcoded, "reflect expected an instance");
 }
 
 #[test]
@@ -1013,19 +1052,31 @@ fn completing_this_does_not_expose_a_runtime_id() {
     send(&mut world, doc::symbol("Hold"));
     assert_eq!(
         completion(&world),
-        json!({ "hasId": false, "childHasId": false })
+        json!({
+            "hasId": false,
+            "childHasId": false,
+            "hasSeal": false,
+            "childHasSeal": false
+        })
     );
 
     let mut world = start(NAMED_ONLY);
     send(&mut world, doc::symbol("Show"));
     let held = completion(&world);
+    assert_eq!(held, json!({ "kind": "kith.instance" }));
     assert!(held.get("id").is_none(), "{held}");
+    assert!(held.get("seal").is_none(), "{held}");
     assert_ne!(held.get("id"), Some(&json!(1.0)), "{held}");
 
     let mut world = start(NAMED_ONLY);
-    send(&mut world, doc::symbol("ReadId"));
-    assert_ne!(completion(&world), json!(1.0));
-    assert!(completion(&world).get("id").is_none());
+    let id = fail_send(&mut world, doc::symbol("ReadId"));
+    assert_ne!(id, "1");
+    assert!(!id.is_empty(), "{id}");
+
+    let mut world = start(NAMED_ONLY);
+    let seal = fail_send(&mut world, doc::symbol("ReadSeal"));
+    assert_ne!(seal, "d9a0dc1bdfefe2be");
+    assert!(!seal.is_empty(), "{seal}");
 }
 
 #[test]
@@ -1051,6 +1102,9 @@ fn unnamed_child_is_reachable_only_through_children() {
 
     let forged = fail_send(&mut world, doc::symbol("Forge"));
     assert_eq!(forged, "reflect expected an instance");
+
+    let sealed = fail_send(&mut world, doc::symbol("ForgeSeal"));
+    assert_eq!(sealed, "reflect expected an instance");
 
     send(&mut world, doc::symbol("Kids"));
     assert_eq!(

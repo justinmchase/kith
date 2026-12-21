@@ -6,7 +6,10 @@ use crate::builtin::{self, Driver};
 use crate::dispatch::{ActorId, Dispatcher, Message};
 use crate::doc::{self, Doc};
 use crate::error::Error;
-use crate::host::{self, evaluate_document, match_document, match_field_document};
+use crate::host::{
+    self, evaluate_document_holds, match_document, match_document_holds, match_field_document,
+    HoldTable,
+};
 use serde_json::{json, Value as Json};
 use std::collections::{BTreeMap, HashMap, HashSet};
 
@@ -537,7 +540,7 @@ impl World {
             clock_script: None,
             clock_replies: Vec::new(),
             crypto_rng: 0x00c0_ffee,
-            seal_rng: 0x51ea_15ea,
+            seal_rng: builtin::entropy_seed() | 1,
             argv: Vec::new(),
             env: std::env::vars().collect(),
             exit_code: None,
@@ -578,7 +581,7 @@ impl World {
             clock_script: None,
             clock_replies: Vec::new(),
             crypto_rng: 0x00c0_ffee,
-            seal_rng: 0x51ea_15ea,
+            seal_rng: builtin::entropy_seed() | 1,
             argv: Vec::new(),
             env: std::env::vars().collect(),
             exit_code: None,
@@ -671,14 +674,14 @@ impl World {
 
     pub fn result_document(&self) -> Doc {
         if let Some(output) = self.output_document(self.root_id()) {
-            return output;
+            return redact_holds(&output);
         }
         let fields = self
             .instances
             .get(&self.root_id())
             .map(|instance| instance.fields.clone())
             .unwrap_or_default();
-        doc::object(fields)
+        redact_holds(&doc::object(fields))
     }
 
     fn output_document(&self, id: ActorId) -> Option<Doc> {
@@ -1521,7 +1524,10 @@ impl World {
             if !route_matches(&handler.route, route) {
                 continue;
             }
-            if let Some(mut bindings) = match_handler(handler, message, &self.program.rules)? {
+            let holds = self.hold_table();
+            if let Some(mut bindings) =
+                match_handler(handler, message, &self.program.rules, Some(&holds))?
+            {
                 for (name, value) in &fields {
                     bindings.entry(name.clone()).or_insert(value.clone());
                 }
@@ -1859,7 +1865,8 @@ impl World {
             ("port", port.map(doc::string).unwrap_or_else(doc::null)),
             ("key", key.clone()),
         ]);
-        Ok(match_program(filter, &record, &self.program.rules)?.is_some())
+        let holds = self.hold_table();
+        Ok(match_program_holds(filter, &record, &self.program.rules, Some(&holds))?.is_some())
     }
 
     fn record_release(&mut self, id: ActorId, filter: &Json) -> Result<(), Error> {
@@ -2127,7 +2134,12 @@ impl World {
         let (expression, extras) = self.lower_hosts(expression, bindings)?;
         let mut bindings = bindings.clone();
         bindings.extend(extras);
-        Ok(Slot::Ready(evaluate_document(&expression, &bindings)?))
+        let holds = self.hold_table();
+        Ok(Slot::Ready(evaluate_document_holds(
+            &expression,
+            &bindings,
+            Some(&holds),
+        )?))
     }
 
     fn lower_hosts(
@@ -2177,13 +2189,31 @@ impl World {
     }
 
     fn field_matches(&self, pattern: &Json, value: &Doc) -> Result<bool, Error> {
+        if self.instance_id(value).is_some() {
+            if pattern_is_any(pattern) {
+                return Ok(true);
+            }
+            if let Some(kind) = component_array_kind(pattern) {
+                if self.program.component(kind).is_some() {
+                    return Ok(self.instance_array_matches(kind, value));
+                }
+            }
+            return Ok(false);
+        }
         if let Some(kind) = component_array_kind(pattern) {
             if self.program.component(kind).is_some() {
                 return Ok(self.instance_array_matches(kind, value));
             }
         }
         if builtin::uses_rule(pattern, &self.program.rules) {
-            return Ok(builtin::match_with_rules(pattern, value, &self.program.rules)?.is_some());
+            let holds = self.hold_table();
+            return Ok(builtin::match_with_rules_holds(
+                pattern,
+                value,
+                &self.program.rules,
+                Some(&holds),
+            )?
+            .is_some());
         }
         match_field_document(pattern, value)
     }
@@ -2367,7 +2397,10 @@ impl World {
             return Ok((script, Vec::new()));
         }
         let step = script.steps[script.cursor].clone();
-        let Some(bindings) = match_program(&step.pattern, message, &self.program.rules)? else {
+        let holds = self.hold_table();
+        let Some(bindings) =
+            match_program_holds(&step.pattern, message, &self.program.rules, Some(&holds))?
+        else {
             return Ok((script, Vec::new()));
         };
         script.cursor += 1;
@@ -2888,27 +2921,25 @@ impl World {
         )
     }
 
+    fn hold_table(&self) -> HoldTable {
+        let mut table = HoldTable::default();
+        for instance in self.instances.values() {
+            table.insert(instance.seal.clone(), host::hold_bytes(&instance.seal));
+        }
+        table
+    }
+
     fn instance_ref(&self, id: ActorId) -> Doc {
         let seal = self
             .instances
             .get(&id)
             .map(|instance| instance.seal.clone())
             .unwrap_or_default();
-        doc::object([
-            ("kind", doc::symbol("kith.instance")),
-            ("seal", doc::string(seal)),
-        ])
+        host::hold_bytes(&seal)
     }
 
     fn instance_id(&self, value: &Doc) -> Option<ActorId> {
-        let kind = doc::as_symbol(&doc::get(value, "kind")?)?;
-        if kind != "kith.instance" {
-            return None;
-        }
-        if doc::get(value, "id").is_some() {
-            return None;
-        }
-        let seal = doc::as_str(&doc::get(value, "seal")?)?;
+        let seal = host::hold_token(value)?;
         self.instances.iter().find_map(|(id, instance)| {
             if instance.seal == seal {
                 Some(*id)
@@ -3429,10 +3460,19 @@ fn match_program(
     message: &Doc,
     rules: &[String],
 ) -> Result<Option<HashMap<String, Doc>>, Error> {
+    match_program_holds(pattern, message, rules, None)
+}
+
+fn match_program_holds(
+    pattern: &Json,
+    message: &Doc,
+    rules: &[String],
+    holds: Option<&HoldTable>,
+) -> Result<Option<HashMap<String, Doc>>, Error> {
     if builtin::uses_rule(pattern, rules) {
-        builtin::match_with_rules(pattern, message, rules)
+        builtin::match_with_rules_holds(pattern, message, rules, holds)
     } else {
-        match_document(pattern, message)
+        match_document_holds(pattern, message, holds)
     }
 }
 
@@ -3440,9 +3480,10 @@ fn match_handler(
     handler: &crate::ast::Handler,
     message: &Doc,
     rules: &[String],
+    holds: Option<&HoldTable>,
 ) -> Result<Option<HashMap<String, Doc>>, Error> {
     let Some(item_pattern) = &handler.item else {
-        return match_program(&handler.pattern, message, rules);
+        return match_program_holds(&handler.pattern, message, rules, holds);
     };
     let Some(items) = doc::items(message) else {
         return Ok(None);
@@ -3450,10 +3491,10 @@ fn match_handler(
     let [acc, item] = items.as_slice() else {
         return Ok(None);
     };
-    let Some(mut bindings) = match_program(&handler.pattern, acc, rules)? else {
+    let Some(mut bindings) = match_program_holds(&handler.pattern, acc, rules, holds)? else {
         return Ok(None);
     };
-    let Some(item_bindings) = match_program(item_pattern, item, rules)? else {
+    let Some(item_bindings) = match_program_holds(item_pattern, item, rules, holds)? else {
         return Ok(None);
     };
     bindings.extend(item_bindings);
@@ -4883,14 +4924,19 @@ fn symbolize_reply(message: Doc) -> Doc {
 }
 
 fn reseal_holds(value: &Doc, seals: &HashMap<ActorId, String>) -> Doc {
+    if host::is_hold_bytes(value) {
+        return value.clone();
+    }
     if let Some(kind) = doc::get(value, "kind").and_then(|kind| doc::as_symbol(&kind)) {
         if kind == "kith.instance" {
             if let Some(id) = doc::get(value, "id").and_then(|id| doc::as_u64(&id)) {
                 if let Some(seal) = seals.get(&ActorId(id)) {
-                    return doc::object([
-                        ("kind", doc::symbol("kith.instance")),
-                        ("seal", doc::string(seal)),
-                    ]);
+                    return host::hold_bytes(seal);
+                }
+            }
+            if let Some(seal) = doc::get(value, "seal").and_then(|seal| doc::as_str(&seal)) {
+                if seals.values().any(|live| live == &seal) {
+                    return host::hold_bytes(&seal);
                 }
             }
             return value.clone();
@@ -4907,6 +4953,11 @@ fn reseal_holds(value: &Doc, seals: &HashMap<ActorId, String>) -> Doc {
         );
     }
     value.clone()
+}
+
+fn pattern_is_any(pattern: &Json) -> bool {
+    let pattern = peel_pattern(pattern);
+    pattern.get("kind").and_then(Json::as_str) == Some("any")
 }
 
 /// `[Tree*]` is an `into` of a zero-or-more quantifier of a resolve named
@@ -4973,7 +5024,39 @@ fn quantifier_min(pattern: &Json) -> i64 {
     }
 }
 
+fn redact_holds(value: &Doc) -> Doc {
+    if host::is_hold_bytes(value) {
+        return doc::object([("kind", doc::symbol("kith.instance"))]);
+    }
+    if let Some(items) = doc::items(value) {
+        return doc::array(items.iter().map(redact_holds));
+    }
+    if let Some(entries) = doc::entries(value) {
+        return doc::object(
+            entries
+                .into_iter()
+                .map(|(key, child)| (key, redact_holds(&child))),
+        );
+    }
+    value.clone()
+}
+
 fn project(doc: &Doc) -> Result<Json, Error> {
+    if host::is_hold_bytes(doc) {
+        return Ok(host::redacted_hold());
+    }
+    if let Some(items) = doc::items(doc) {
+        return Ok(Json::Array(
+            items.iter().map(project).collect::<Result<Vec<_>, _>>()?,
+        ));
+    }
+    if let Some(entries) = doc::entries(doc) {
+        let mut map = serde_json::Map::new();
+        for (key, value) in entries {
+            map.insert(key, project(&value)?);
+        }
+        return Ok(Json::Object(map));
+    }
     doc::to_json(doc)
 }
 

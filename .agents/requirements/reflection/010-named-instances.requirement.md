@@ -22,10 +22,15 @@ Expected behavior:
   navigation.
 - A reconstructed `{ kind, id }` object MUST fail with
   `reflect expected an instance`, even when that id is already nameable.
+- A reconstructed `{ kind, seal }` object MUST fail with
+  `reflect expected an instance`, even when that seal matches a nameable
+  instance.
+- A hardcoded seal MUST fail with `reflect expected an instance`.
 - `(reflect I)` of a live instance this turn cannot name through `this`,
   `parent`, a port child, a field hold, or one-hop navigation MUST fail.
-- An unnamed child MUST NOT be reflectable by forging its id, and MUST
-  NOT be reflectable before `(children this)` returns that instance.
+- An unnamed child MUST NOT be reflectable by forging its id or a
+  hardcoded seal, and MUST NOT be reflectable before `(children this)`
+  returns that instance.
 - After `(children this)` returns the unnamed child, `(reflect …)` of
   that instance value MUST succeed.
 
