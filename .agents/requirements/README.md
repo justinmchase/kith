@@ -51,6 +51,14 @@ verify it cite it with `req:{id}`.
 - [Metadata only](./decorators/003-metadata-only.requirement.md)
 - [Unknown and duplicate decorators](./decorators/004-unknown-and-duplicate.requirement.md)
 
+## Reflection
+
+- [Live instance](./reflection/001-live-instance.requirement.md)
+- [Kind declaration](./reflection/002-kind-declaration.requirement.md)
+- [Host observation](./reflection/003-host-observation.requirement.md)
+- [Child tree](./reflection/004-child-tree.requirement.md)
+- [Expression and AST](./reflection/005-expression-ast.requirement.md)
+
 ## Testing
 
 - [Discover test scenes](./testing/001-discover-test-scenes.requirement.md)

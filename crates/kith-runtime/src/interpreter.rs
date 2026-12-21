@@ -22,12 +22,12 @@ enum Route {
 }
 
 #[derive(Clone)]
-struct ChildRef {
-    id: ActorId,
-    key: Option<String>,
-    component: String,
+pub(crate) struct ChildRef {
+    pub(crate) id: ActorId,
+    pub(crate) key: Option<String>,
+    pub(crate) component: String,
     scene: bool,
-    held_key: Doc,
+    pub(crate) held_key: Doc,
 }
 
 #[derive(Clone)]
@@ -58,22 +58,22 @@ enum Callee {
     Other,
 }
 
-struct InstanceState {
-    kind: String,
+pub(crate) struct InstanceState {
+    pub(crate) kind: String,
     /// Contracts this instance claims. A mock's claim is the contract it was
     /// constructed with. Empty means this chapter does not check its replies.
     claims: Vec<String>,
     /// The claimed contract's phase while a turn runs. Between turns the
     /// machine state is the phase, so this is only set during a turn.
     phase: Option<String>,
-    parent: Option<ActorId>,
-    children: Vec<ChildRef>,
+    pub(crate) parent: Option<ActorId>,
+    pub(crate) children: Vec<ChildRef>,
     fields: HashMap<String, Doc>,
-    field_json: HashMap<String, Json>,
-    state: String,
-    completed: bool,
+    pub(crate) field_json: HashMap<String, Json>,
+    pub(crate) state: String,
+    pub(crate) completed: bool,
     completion: Option<Doc>,
-    completion_json: Option<Json>,
+    pub(crate) completion_json: Option<Json>,
     driver: Option<Driver>,
 }
 
@@ -585,6 +585,14 @@ impl World {
 
     pub fn root_id(&self) -> ActorId {
         self.space_root.unwrap_or(ActorId(1))
+    }
+
+    pub(crate) fn prepared_program(&self) -> &Program {
+        &self.program
+    }
+
+    pub(crate) fn instance_state(&self, id: ActorId) -> Option<&InstanceState> {
+        self.instances.get(&id)
     }
 
     pub fn field(&self, id: ActorId, name: &str) -> Option<&Json> {
@@ -4009,7 +4017,7 @@ fn field_clause(field: &Field, state: &str) -> Option<FieldClause> {
     })
 }
 
-fn field_in_state(field: &Field, state: &str) -> bool {
+pub(crate) fn field_in_state(field: &Field, state: &str) -> bool {
     field_clause(field, state).is_some()
 }
 

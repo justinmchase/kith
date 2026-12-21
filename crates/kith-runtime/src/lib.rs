@@ -42,9 +42,14 @@ pub mod error;
 pub mod host;
 pub mod interpreter;
 pub mod json_util;
+pub mod reflect;
 
 pub use ast::{ping_program, Program};
 pub use dispatch::{ActorId, Dispatcher, Message};
 pub use error::Error;
 pub use interpreter::World;
+pub use reflect::{
+    reflect_instance, reflect_kind, reflect_program, reflect_tree, InstanceReflection,
+    KindReflection, ProgramReflection,
+};
 pub use serde_json;

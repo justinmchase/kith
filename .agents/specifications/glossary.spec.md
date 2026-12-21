@@ -62,6 +62,10 @@ capitals.
   or scene that applies a decorator.
 - **Metadata**: the object of applied decorator return values on one
   declaration, keyed by decorator name.
+- **Reflection**: a host observation of a prepared program or a live
+  instance, including declaration metadata, machine state, the child
+  tree, and expression AST. It is not a message. [Reflection](./reflection.spec.md)
+  defines the host API.
 - **Test scene**: a scene with `Test` metadata. [Testing](./testing.spec.md)
   defines discovery and `kith test`.
 - **Fixture**: a component with `Fixture` metadata, supplied to test scenes
