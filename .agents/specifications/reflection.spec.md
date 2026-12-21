@@ -165,6 +165,10 @@ capitals.
 - A turn MUST NOT write another instance.
 - A turn MUST NOT reflect an arbitrary instance it cannot name through
   those bindings and one-hop navigation.
+- A handler MUST NOT invent an instance from a host handle or a runtime
+  identity. `(reflect I)`, `(parent I)`, `(child I name)`, and
+  `(children I)` MUST fail when `I` is not an instance this turn can name
+  through those bindings and one-hop navigation.
 - Reflection and navigation MUST NOT send.
 
 ### Caching

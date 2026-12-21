@@ -24,6 +24,7 @@ Expected behavior:
   `child` MUST be the same instance as `(child this "child")`.
 - Field init and decorator bodies MUST NOT gain these bindings. Decorator
   `this` stays the decorated declaration.
+- `on up` and unqualified `on` MUST bind the same names as `on down`.
 
 Postconditions:
 

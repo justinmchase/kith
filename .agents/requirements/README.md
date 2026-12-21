@@ -62,6 +62,7 @@ verify it cite it with `req:{id}`.
 - [Field-hold cycle](./reflection/007-field-hold-cycle.requirement.md)
 - [Reserved handler names](./reflection/008-reserved-names.requirement.md)
 - [Uncached live reads](./reflection/009-live-uncached.requirement.md)
+- [Named instances only](./reflection/010-named-instances.requirement.md)
 - [Host live instance](./reflection/011-live-instance.requirement.md)
 - [Host kind declaration](./reflection/012-kind-declaration.requirement.md)
 - [Host observation](./reflection/013-host-observation.requirement.md)

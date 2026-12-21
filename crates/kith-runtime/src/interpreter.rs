@@ -119,6 +119,8 @@ pub struct World {
     module_fixtures: HashMap<String, ActorId>,
     /// Root of the current test space, when running `kith test`.
     space_root: Option<ActorId>,
+    /// Instance ids this handler turn may name for reflection and navigation.
+    reflect_scope: Option<HashSet<ActorId>>,
 }
 
 struct IoHub {
@@ -541,6 +543,7 @@ impl World {
             pending_dynamic: Vec::new(),
             module_fixtures: HashMap::new(),
             space_root: None,
+            reflect_scope: None,
         };
         world.spawn_instance(&root, None)?;
         world.enqueue_inits()?;
@@ -580,6 +583,7 @@ impl World {
             pending_dynamic: Vec::new(),
             module_fixtures: HashMap::new(),
             space_root: None,
+            reflect_scope: None,
         })
     }
 
@@ -1111,6 +1115,7 @@ impl World {
             pending_dynamic: Vec::new(),
             module_fixtures: HashMap::new(),
             space_root: None,
+            reflect_scope: None,
         })
     }
 
@@ -1487,8 +1492,14 @@ impl World {
                 }
                 bind_world(&mut bindings);
                 self.bind_handler_instances(id, &component, &mut bindings);
-                self.begin_contract_turn(id, &component, message, route)?;
+                self.begin_reflect_scope(id);
+                let started = self.begin_contract_turn(id, &component, message, route);
+                if let Err(error) = started {
+                    self.reflect_scope = None;
+                    return Err(error);
+                }
                 let result = self.run_statements(id, &handler.body, &bindings);
+                self.reflect_scope = None;
                 if let Some(instance) = self.instances.get_mut(&id) {
                     instance.phase = None;
                 }
@@ -2008,8 +2019,15 @@ impl World {
     fn eval(&mut self, expression: &Json, bindings: &HashMap<String, Doc>) -> Result<Doc, Error> {
         // Uffda reserves `this` as the evaluation subject. Handler `this` is
         // the instance binding, so rewrite it before Uffda sees the tree.
-        let expression = rewrite_handler_this(expression);
-        match self.eval_slot(&expression, bindings)? {
+        // Field init and other non-handler evals do not bind `$kithThis`.
+        let rewritten;
+        let expression = if bindings.contains_key("$kithThis") {
+            rewritten = rewrite_handler_this(expression);
+            &rewritten
+        } else {
+            expression
+        };
+        match self.eval_slot(expression, bindings)? {
             Slot::Ready(value) => Ok(value),
             Slot::Async { .. } => Err(Error::new("async callee is only legal as a send payload")),
         }
@@ -2755,7 +2773,9 @@ impl World {
                 };
                 let value = self.eval(only, bindings)?;
                 let id = self.require_instance(&value, "parent")?;
-                Ok(self.parent_instance(id))
+                let parent = self.parent_instance(id);
+                self.remember_reflect_names(&parent);
+                Ok(parent)
             }
             "child" => {
                 let [instance, port] = args else {
@@ -2767,7 +2787,9 @@ impl World {
                 let Some(name) = doc::as_str(&port) else {
                     return Err(Error::new("child expected a port name"));
                 };
-                self.child_named(id, &name)
+                let child = self.child_named(id, &name)?;
+                self.remember_reflect_names(&child);
+                Ok(child)
             }
             "children" => {
                 let [only] = args else {
@@ -2775,12 +2797,42 @@ impl World {
                 };
                 let value = self.eval(only, bindings)?;
                 let id = self.require_instance(&value, "children")?;
-                Ok(doc::array(
-                    self.select_children(id).into_iter().map(instance_ref),
-                ))
+                let children = doc::array(self.select_children(id).into_iter().map(instance_ref));
+                self.remember_reflect_names(&children);
+                Ok(children)
             }
             _ => Err(Error::new(format!("unknown built-in function {name}"))),
         }
+    }
+
+    fn begin_reflect_scope(&mut self, id: ActorId) {
+        let mut scope = HashSet::new();
+        scope.insert(id);
+        if let Some(instance) = self.instances.get(&id) {
+            if let Some(parent) = instance.parent {
+                if self.instances.contains_key(&parent) {
+                    scope.insert(parent);
+                }
+            }
+            for child in &instance.children {
+                scope.insert(child.id);
+            }
+            for value in instance.fields.values() {
+                let mut held = Vec::new();
+                collect_instance_refs(value, &mut held);
+                scope.extend(held);
+            }
+        }
+        self.reflect_scope = Some(scope);
+    }
+
+    fn remember_reflect_names(&mut self, value: &Doc) {
+        let Some(scope) = self.reflect_scope.as_mut() else {
+            return;
+        };
+        let mut ids = Vec::new();
+        collect_instance_refs(value, &mut ids);
+        scope.extend(ids);
     }
 
     fn require_instance(&self, value: &Doc, callable: &str) -> Result<ActorId, Error> {
@@ -2789,6 +2841,12 @@ impl World {
         };
         if !self.instances.contains_key(&id) {
             return Err(Error::new(format!("{callable} expected a live instance")));
+        }
+        let Some(scope) = &self.reflect_scope else {
+            return Err(Error::new(format!("{callable} is only legal in a handler")));
+        };
+        if !scope.contains(&id) {
+            return Err(Error::new(format!("{callable} cannot name that instance")));
         }
         Ok(id)
     }

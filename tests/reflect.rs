@@ -310,8 +310,10 @@ component Probe {
   field note: number = 1 {
     in Open write
   }
+  field idleHasNote: boolean = true;
   start Idle {
-    on down @Go {
+    on down @Peek {
+      idleHasNote -> (has (reflect this).fields "note");
       goto Open;
     }
   }
@@ -322,7 +324,7 @@ component Probe {
         first: (at (reflect this).states 0),
         second: (at (reflect this).states 1),
         hasNote: (eq (reflect this).fields.note 1),
-        idleHasNote: false
+        idleHasNote
       };
     }
   }
@@ -341,6 +343,23 @@ component Probe {
       n -> 1;
       second -> (reflect this).fields.n;
       complete { first, second, n };
+    }
+  }
+}
+
+export scene Main { Probe() }
+"#;
+
+const LIVE_READS_LATER: &str = r#"
+component Probe {
+  field n: number = 0;
+  start {
+    on down @Bump {
+      n -> 1;
+      send self @Read;
+    }
+    on self @Read {
+      complete { n: (reflect this).fields.n, state: (reflect this).state };
     }
   }
 }
@@ -461,6 +480,152 @@ component Probe {
 }
 
 export scene Main { Probe() }
+"#;
+
+const ON_UP_AND_UNQUALIFIED: &str = r#"
+component Kid {
+  start {
+    on down @Ping {
+      send up @Pong;
+    }
+  }
+}
+
+component Probe {
+  kid: Kid;
+  start {
+    on down @Go {
+      send to kid @Ping;
+    }
+    on up @Pong {
+      complete {
+        upKind: (reflect this).kind,
+        upParentNull: (eq parent null),
+        upKidKind: (reflect kid).kind,
+        upKidPort: (reflect kid).port,
+        upNavKind: (reflect (child this "kid")).kind
+      };
+    }
+  }
+}
+
+export scene Main {
+  Probe() {
+    kid = Kid();
+  }
+}
+"#;
+
+const UNQUALIFIED: &str = r#"
+component Kid {
+  start {}
+}
+
+component Probe {
+  kid: Kid;
+  start {
+    on @See {
+      complete {
+        kind: (reflect this).kind,
+        parentNull: (eq parent null),
+        kidKind: (reflect kid).kind,
+        navKind: (reflect (child this "kid")).kind
+      };
+    }
+  }
+}
+
+export scene Main {
+  Probe() {
+    kid = Kid();
+  }
+}
+"#;
+
+const FIELD_INIT_THIS: &str = r#"
+component Probe {
+  field who: any = this;
+  start {}
+}
+export scene Main { Probe() }
+"#;
+
+const SNAPSHOT_CLAIM: &str = r#"
+contract Ping {
+  start Idle {
+    in @Ping -> Idle;
+  }
+}
+
+decorator Empty = null;
+
+[Empty]
+component Kid fulfills Ping {
+  start Idle {
+    on down @Ping {
+      complete;
+    }
+  }
+}
+
+component Probe {
+  kid: Kid;
+  start {
+    on down @See {
+      send to kid @Ping;
+      send self @Read;
+    }
+    on self @Read {
+      complete {
+        fulfills: (reflect kid).fulfills,
+        completed: (reflect kid).completed,
+        empty: (reflect kid).metadata.Empty,
+        hasEmpty: (has (reflect kid).metadata "Empty")
+      };
+    }
+  }
+}
+
+export scene Main {
+  Probe() {
+    kid = Kid();
+  }
+}
+"#;
+
+const NAMED_ONLY: &str = r#"
+component Leaf {
+  field secret: number = 9;
+  start {}
+}
+
+component Child {
+  leaf: Leaf;
+  start {}
+}
+
+component Probe {
+  child: Child;
+  start {
+    on down @Walk {
+      complete {
+        secret: (reflect (child child "leaf")).fields.secret,
+        kind: (reflect (child child "leaf")).kind
+      };
+    }
+    on down @ForgeLeaf {
+      complete (reflect { kind: (symbol "kith.instance"), id: 3 });
+    }
+  }
+}
+
+export scene Main {
+  Probe() {
+    child = Child() {
+      leaf = Leaf();
+    };
+  }
+}
 "#;
 
 #[test]
@@ -587,6 +752,8 @@ fn snapshot_omits_children_and_keeps_live_fields() {
     assert_eq!(snap["completed"], json!(false));
     assert_eq!(snap["port"], json!("child"));
     assert_eq!(snap["fields"]["n"], json!(0.0));
+    assert_eq!(snap["fulfills"], json!([]));
+    assert_eq!(snap["metadata"], json!({}));
     assert_eq!(
         snap["ports"],
         json!([{ "name": "leaf", "component": "Leaf" }])
@@ -650,7 +817,7 @@ fn check_rejects_this_and_parent_names() {
 // req:reflection-005
 fn snapshot_hides_out_of_scope_fields_and_keeps_declared_states() {
     let mut world = start(SCOPED_AND_GOTO);
-    send(&mut world, doc::symbol("Go"));
+    send(&mut world, doc::symbol("Peek"));
     send(&mut world, doc::symbol("See"));
     assert_eq!(
         completion(&world),
@@ -672,5 +839,83 @@ fn live_reads_are_not_cached_inside_one_handler() {
     assert_eq!(
         completion(&world),
         json!({ "first": 0.0, "second": 1.0, "n": 1.0 })
+    );
+}
+
+#[test]
+// req:reflection-009
+fn later_handler_sees_current_fields() {
+    let mut world = start(LIVE_READS_LATER);
+    send(&mut world, doc::symbol("Bump"));
+    assert_eq!(completion(&world), json!({ "n": 1.0, "state": "Start" }));
+}
+
+#[test]
+// req:reflection-002
+fn on_up_and_unqualified_on_bind_instances() {
+    let mut world = start(ON_UP_AND_UNQUALIFIED);
+    send(&mut world, doc::symbol("Go"));
+    assert_eq!(
+        completion(&world),
+        json!({
+            "upKind": "Probe",
+            "upParentNull": true,
+            "upKidKind": "Kid",
+            "upKidPort": "kid",
+            "upNavKind": "Kid"
+        })
+    );
+
+    let mut world = start(UNQUALIFIED);
+    send(&mut world, doc::symbol("See"));
+    assert_eq!(
+        completion(&world),
+        json!({
+            "kind": "Probe",
+            "parentNull": true,
+            "kidKind": "Kid",
+            "navKind": "Kid"
+        })
+    );
+}
+
+#[test]
+// req:reflection-002
+fn field_init_does_not_bind_handler_this() {
+    let err = match World::start(load(FIELD_INIT_THIS)) {
+        Ok(_) => panic!("field init bound handler this"),
+        Err(error) => error.to_string(),
+    };
+    assert!(!err.contains("kith.instance"), "{err}");
+}
+
+#[test]
+// req:reflection-005
+fn snapshot_reads_fulfills_completed_and_null_metadata() {
+    let mut world = start(SNAPSHOT_CLAIM);
+    send(&mut world, doc::symbol("See"));
+    assert_eq!(
+        completion(&world),
+        json!({
+            "fulfills": ["Ping"],
+            "completed": true,
+            "empty": null,
+            "hasEmpty": true
+        })
+    );
+}
+
+#[test]
+// req:reflection-010
+fn reflect_rejects_invented_and_unnamed_instances() {
+    let mut world = start(NAMED_ONLY);
+    send(&mut world, doc::symbol("Walk"));
+    assert_eq!(completion(&world), json!({ "secret": 9.0, "kind": "Leaf" }));
+
+    let mut world = start(NAMED_ONLY);
+    let forged = fail_send(&mut world, doc::symbol("ForgeLeaf"));
+    assert!(
+        forged.contains("instance") || forged.contains("name"),
+        "{forged}"
     );
 }

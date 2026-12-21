@@ -27,6 +27,9 @@ Expected behavior:
   `parent`, a host handle, mailbox contents, or handler AST.
 - `(reflect this)` MUST read this instance's metadata, declared ports, and
   declared states.
+- `fulfills` MUST be present. `completed` MUST become `true` after that
+  instance completes. A decorator that returns `null` MUST be a present
+  metadata key whose value is `null`.
 
 Postconditions:
 

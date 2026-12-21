@@ -81,12 +81,14 @@ export contract Ping {
 - A contract MUST NOT declare a field or a port.
 - Within a phase, the first transition of the right kind whose pattern
   matches the message is the one taken.
-- A parent MUST NOT read a child's machine state, fields, or mailbox. It
-  learns the child's phase from the contract and from the messages it has
-  sent and received. A fact the parent must know is an outbound message the
-  child sends when it becomes true, as
+- A parent MUST NOT write a child's machine state, fields, or mailbox. It
+  learns the child's contract phase from the contract and from the messages
+  it has sent and received. A fact the parent must know for that protocol
+  is an outbound message the child sends when it becomes true, as
   [components](./components.spec.md#identity-and-lifetime) already requires of
-  a release.
+  a release. A parent MAY read a reflection snapshot of a child it can
+  name, as [reflection](./reflection.spec.md#isolation) defines. That read
+  does not replace the contract messages.
 - A contract's name MUST be unique among the contracts and components in
   its module.
 
@@ -328,6 +330,7 @@ check. Attribute and metadata shapes follow
   message and sends nothing. When the current step does not match, or the
   script is finished, the mock also sends nothing and does not fail.
   Inventing `@Pong` would report a result nobody wrote.
-- **Inspection is a message.** A parent cannot read a child's fields. The
-  record is answered by `@Record`. A mock does not enforce, so the reply
-  needs no exemption.
+- **Inspection is a message.** A mock answers `@Record` with the record.
+  A mock does not enforce, so the reply needs no exemption. Reflection MAY
+  read a named child's fields; `@Record` remains the contract inspection
+  message.
