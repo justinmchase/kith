@@ -1410,3 +1410,307 @@ fn unnamed_child_bytes_cannot_rebuild_a_hold() {
     let slice = fail_send(&mut world, doc::symbol("Slice"));
     assert!(!slice.is_empty(), "{slice}");
 }
+
+const IO_HOLD: &str = r#"
+import "kith:fs" File;
+import "kith:stdio" Stdin Stdout Stderr;
+import "kith:net" Socket Listener;
+import "kith:http" Http Server;
+
+component Leaf {
+  start {}
+}
+
+component Child {
+  leaf: Leaf;
+  file: File;
+  start {
+    on down @PushParent path:string {
+      send to file "Open" path "write";
+    }
+    on up "Opened" {
+      send to file "Push" parent;
+    }
+    on up "Error" reason:string {
+      send up reason;
+    }
+  }
+}
+
+component One {
+  start {}
+}
+
+component Kid {
+  field secret: number = 4;
+  start {}
+}
+
+component Probe {
+  field one: any = null;
+  field path: string = "";
+  field payload: any = null;
+  child: Child;
+  file: File;
+  input: Stdin;
+  out: Stdout;
+  err: Stderr;
+  sock: Socket;
+  listen: Listener;
+  http: Http;
+  server: Server;
+  start {
+    on down @Kind {
+      complete {
+        thisKind: (reflect this).kind,
+        childKind: (reflect child).kind,
+        navKind: (reflect (child this "child")).kind,
+        leafKind: (reflect (child child "leaf")).kind,
+        fieldKind: (reflect one).kind,
+        unnamedKind: (reflect (at (children this) (sub (length (children this)) 1))).kind
+      };
+    }
+    on down @FileChild path:string {
+      path -> path;
+      payload -> child;
+      send to file "Open" path "write";
+    }
+    on down @FileNav path:string {
+      path -> path;
+      payload -> (child this "child");
+      send to file "Open" path "write";
+    }
+    on down @FileField path:string {
+      path -> path;
+      payload -> one;
+      send to file "Open" path "write";
+    }
+    on down @FileUnnamed path:string {
+      path -> path;
+      payload -> (at (children this) (sub (length (children this)) 1));
+      send to file "Open" path "write";
+    }
+    on down @ReadCopy path:string {
+      path -> path;
+      send self @BeginRead;
+      goto Reading;
+    }
+    on down @Out {
+      send to out "Push" child;
+    }
+    on down @Err {
+      send to err "Push" child;
+    }
+    on down @Sock {
+      send to sock "Push" child;
+    }
+    on down @Listen {
+      send to listen "Push" "c1" child;
+    }
+    on down @Http {
+      send to http @Push child;
+    }
+    on down @Server {
+      send to server @Push "r1" child;
+    }
+    on down @AskParent path:string {
+      send to child @PushParent path;
+    }
+    on down @StdinCopy {
+      send to input "Pull";
+    }
+    on up "Opened" {
+      send to file "Push" payload;
+    }
+    on up "Pushed" {
+      complete "wrote";
+    }
+    on up "Error" reason:string {
+      complete reason;
+    }
+    on up "Error" id:string reason:string {
+      complete reason;
+    }
+    on up @Error reason:string {
+      complete reason;
+    }
+    on up @Error id:string reason:string {
+      complete reason;
+    }
+    on up "Chunk" value:any {
+      complete (reflect value).kind;
+    }
+    on up reason:string {
+      complete reason;
+    }
+  }
+  state Reading {
+    on self @BeginRead {
+      send to file "Open" path "read";
+    }
+    on up "Opened" {
+      send to file "Pull";
+    }
+    on up "Chunk" value:any {
+      complete {
+        reflected: (reflect value).kind,
+        parentKind: (reflect (parent value)).kind,
+        leafKind: (reflect (child value "leaf")).kind
+      };
+    }
+    on up "Error" reason:string {
+      complete reason;
+    }
+  }
+}
+
+export scene Main {
+  Probe() {
+    child = Child() {
+      leaf = Leaf();
+      file = File();
+    };
+    file = File();
+    input = Stdin();
+    out = Stdout();
+    err = Stderr();
+    sock = Socket();
+    listen = Listener();
+    http = Http();
+    server = Server();
+  }
+}
+"#;
+
+fn unnamed_kid() -> kith::ast::Instance {
+    kith::ast::Instance {
+        kind: "instance".into(),
+        component: "Kid".into(),
+        name: None,
+        key: None,
+        args: Vec::new(),
+        children: Vec::new(),
+        binding: None,
+    }
+}
+
+fn start_io_hold() -> World {
+    let mut world = start(IO_HOLD);
+    let root = world.root_id();
+    world.hold_field_instance(root, "one", "One").expect("hold");
+    world
+        .hold_dynamic_child(root, &unnamed_kid())
+        .expect("unnamed child");
+    world.run_until_idle().unwrap();
+    world
+}
+
+fn live_hold_bytes(world: &World, id: kith::ActorId) -> Vec<u8> {
+    let snap = doc::decode(&world.snapshot().unwrap()).expect("snapshot");
+    let instances = doc::items(&doc::get(&snap, "instances").expect("instances")).expect("list");
+    let seal = instances
+        .iter()
+        .find(|instance| doc::as_u64(&doc::get(instance, "id").unwrap()) == Some(id.0))
+        .and_then(|instance| doc::as_str(&doc::get(instance, "seal").unwrap()))
+        .expect("seal");
+    let mut bytes = b"\0kith.hold\0".to_vec();
+    bytes.extend_from_slice(seal.as_bytes());
+    bytes
+}
+
+fn assert_no_hold_token(path: &std::path::Path) {
+    if path.exists() {
+        let written = std::fs::read(path).unwrap();
+        assert!(
+            !written
+                .windows(b"kith.hold".len())
+                .any(|window| window == b"kith.hold"),
+            "{written:?}"
+        );
+    }
+}
+
+#[test]
+// req:reflection-001 req:reflection-010 req:edges-001 req:edges-002 req:edges-003 req:edges-004
+fn host_io_cannot_push_or_rehydrate_a_hold() {
+    let mut world = start_io_hold();
+    send(&mut world, doc::symbol("Kind"));
+    assert_eq!(
+        completion(&world),
+        json!({
+            "thisKind": "Probe",
+            "childKind": "Child",
+            "navKind": "Child",
+            "leafKind": "Leaf",
+            "fieldKind": "One",
+            "unnamedKind": "Kid"
+        })
+    );
+
+    let dir = scratch(IO_HOLD);
+    let path = dir.join("hold.bin");
+    let path_text = path.to_str().unwrap().to_string();
+
+    for message in ["FileChild", "FileNav", "FileField", "FileUnnamed"] {
+        let mut world = start_io_hold();
+        send(
+            &mut world,
+            doc::array([doc::symbol(message), doc::string(&path_text)]),
+        );
+        assert_eq!(completion(&world), json!("bytes"), "{message}");
+        assert_no_hold_token(&path);
+    }
+
+    for message in ["Out", "Err", "Sock", "Listen", "Http", "Server"] {
+        let mut world = start_io_hold();
+        send(&mut world, doc::symbol(message));
+        assert_eq!(completion(&world), json!("bytes"), "{message}");
+    }
+
+    let parent_path = dir.join("parent.bin");
+    let parent_text = parent_path.to_str().unwrap().to_string();
+    let mut world = start_io_hold();
+    send(
+        &mut world,
+        doc::array([doc::symbol("AskParent"), doc::string(&parent_text)]),
+    );
+    assert_eq!(completion(&world), json!("bytes"));
+    assert_no_hold_token(&parent_path);
+
+    let mut world = start_io_hold();
+    let child = world.child(world.root_id(), "child").expect("child");
+    std::fs::write(&path, live_hold_bytes(&world, child)).unwrap();
+    send(
+        &mut world,
+        doc::array([doc::symbol("ReadCopy"), doc::string(&path_text)]),
+    );
+    assert_eq!(completion(&world), json!("bytes"));
+
+    let mut world = start_io_hold();
+    let child = world.child(world.root_id(), "child").expect("child");
+    let copy = live_hold_bytes(&world, child);
+    let file = world.child(world.root_id(), "file").expect("file");
+    world.script_driver(
+        file,
+        vec![
+            vec![doc::string("Opened")],
+            vec![doc::array([doc::string("Chunk"), doc::bytes(copy)])],
+        ],
+    );
+    send(
+        &mut world,
+        doc::array([doc::symbol("ReadCopy"), doc::string(&path_text)]),
+    );
+    assert_eq!(completion(&world), json!("bytes"));
+
+    let mut world = start_io_hold();
+    let child = world.child(world.root_id(), "child").expect("child");
+    let copy = live_hold_bytes(&world, child);
+    let input = world.child(world.root_id(), "input").expect("stdin");
+    world.script_driver(
+        input,
+        vec![vec![doc::array([doc::string("Chunk"), doc::bytes(copy)])]],
+    );
+    send(&mut world, doc::symbol("StdinCopy"));
+    assert_eq!(completion(&world), json!("bytes"));
+}

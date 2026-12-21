@@ -29,6 +29,11 @@ Expected behavior:
   field hold, a navigation result, and an unnamed child returned by
   `(children this)`.
 - `(print this)` MUST NOT write the hold's runtime token.
+- `"Push"` of a hold to `File`, `Stdout`, `Stderr`, `Socket`, `Listener`,
+  `Http`, or `Server` MUST reply `"Error" "bytes"` or `"Error" id "bytes"`.
+  The driver MUST NOT write `\0kith.hold\0` or the seal. A `"Chunk"` or
+  `"Bytes"` reply whose bytes are a hold copy MUST NOT deliver that copy
+  as an instance value.
 
 Postconditions:
 

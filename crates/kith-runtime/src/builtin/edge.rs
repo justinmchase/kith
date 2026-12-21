@@ -441,7 +441,31 @@ fn text_arg(args: &[Doc], index: usize) -> Option<String> {
 }
 
 fn bytes_arg(args: &[Doc], index: usize) -> Option<Vec<u8>> {
-    doc::as_bytes(args.get(index)?)
+    let value = args.get(index)?;
+    if crate::host::is_hold_bytes(value) {
+        return None;
+    }
+    doc::as_bytes(value)
+}
+
+/// Host I/O chunks are bytes, not instance holds. A hold-prefixed copy MUST
+/// NOT be delivered as a reflectable instance or as a readable token.
+pub(crate) fn sanitize_io_reply(reply: Doc) -> Doc {
+    let Some(items) = doc::items(&reply) else {
+        return reply;
+    };
+    let tag = items
+        .first()
+        .and_then(|item| doc::as_str(item).or_else(|| doc::as_symbol(item)));
+    match (tag.as_deref(), items.len()) {
+        (Some("Chunk"), 2) if crate::host::is_hold_bytes(&items[1]) => failure(None, "bytes"),
+        (Some("Chunk"), 3) if crate::host::is_hold_bytes(&items[2]) => {
+            let id = doc::as_str(&items[1]).or_else(|| doc::as_symbol(&items[1]));
+            failure(id.as_deref(), "bytes")
+        }
+        (Some("Bytes"), 2) if crate::host::is_hold_bytes(&items[1]) => failure(None, "bytes"),
+        _ => reply,
+    }
 }
 
 /// A server push body is raw bytes, or text encoded as UTF-8.
@@ -480,6 +504,16 @@ pub fn step(edge: Edge, actor: u64, message: &Doc, host: &mut Host, io: &IoShare
     } else {
         None
     };
+    if command.name == "Push" {
+        let payload = if multiplexed { 1 } else { 0 };
+        if command
+            .args
+            .get(payload)
+            .is_some_and(crate::host::is_hold_bytes)
+        {
+            return done(edge, vec![failure(id.as_deref(), "bytes")]);
+        }
+    }
     if edge.script.is_some() {
         return scripted(edge, &command, id);
     }
@@ -490,7 +524,7 @@ pub fn step(edge: Edge, actor: u64, message: &Doc, host: &mut Host, io: &IoShare
     if busy_for(&edge, &command, id.as_deref()) {
         return done(edge, vec![failure(id.as_deref(), "busy")]);
     }
-    match edge.kind {
+    let mut outcome = match edge.kind {
         Kind::Socket => socket(edge, command),
         Kind::Listener => listener(edge, command),
         Kind::Http => http(edge, command),
@@ -502,7 +536,9 @@ pub fn step(edge: Edge, actor: u64, message: &Doc, host: &mut Host, io: &IoShare
         Kind::Crypto => crypto(edge, command, host),
         Kind::Process => process(edge, command, host),
     }
-    .body(actor, io)
+    .body(actor, io);
+    outcome.replies = outcome.replies.into_iter().map(sanitize_io_reply).collect();
+    outcome
 }
 
 fn known(kind: &Kind, name: &str) -> bool {
@@ -561,7 +597,7 @@ fn scripted(mut edge: Edge, command: &Command, id: Option<String>) -> Outcome {
         mark_busy(&mut edge, id);
         return done(edge, vec![]);
     }
-    done(edge, batch)
+    done(edge, batch.into_iter().map(sanitize_io_reply).collect())
 }
 
 fn mark_busy(edge: &mut Edge, id: Option<String>) {
@@ -733,12 +769,12 @@ fn http(mut edge: Edge, command: Command) -> Outcome {
             outcome
         }
         "Push" => {
-            if !edge.posting {
-                return done(edge, vec![failure(None, "closed")]);
-            }
             let Some(bytes) = bytes_arg(&command.args, 0) else {
                 return done(edge, vec![failure(None, "bytes")]);
             };
+            if !edge.posting {
+                return done(edge, vec![failure(None, "closed")]);
+            }
             edge.pending.extend(bytes);
             done(edge, vec![doc::string("Pushed")])
         }
@@ -926,12 +962,12 @@ fn stdin(mut edge: Edge, command: Command) -> Outcome {
 fn writer(mut edge: Edge, command: Command, stdout: bool) -> Outcome {
     match command.name.as_str() {
         "Push" => {
-            if !edge.open {
-                return done(edge, vec![failure(None, "closed")]);
-            }
             let Some(bytes) = bytes_arg(&command.args, 0) else {
                 return done(edge, vec![failure(None, "bytes")]);
             };
+            if !edge.open {
+                return done(edge, vec![failure(None, "closed")]);
+            }
             let mut outcome = done(edge, vec![doc::string("Pushed")]);
             if stdout {
                 outcome.stdout = Some(bytes);
@@ -1014,11 +1050,11 @@ fn file(mut edge: Edge, command: Command) -> Outcome {
             _ => done(edge, vec![failure(None, "closed")]),
         },
         "Push" => {
-            let Some(FileMode::Write { path }) = edge.file.clone() else {
-                return done(edge, vec![failure(None, "closed")]);
-            };
             let Some(bytes) = bytes_arg(&command.args, 0) else {
                 return done(edge, vec![failure(None, "bytes")]);
+            };
+            let Some(FileMode::Write { path }) = edge.file.clone() else {
+                return done(edge, vec![failure(None, "closed")]);
             };
             match std::fs::OpenOptions::new().append(true).open(&path) {
                 Ok(mut file) => match file.write_all(&bytes) {

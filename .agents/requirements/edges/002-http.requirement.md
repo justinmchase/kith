@@ -20,6 +20,9 @@ Expected behavior:
 - `@POST url headers` MUST reply `@Ready`. `@Push bytes` MUST reply
   `@Pushed`. `@BodyEnd` MUST reply `@Status` and MUST NOT be treated as
   `@Close`. A method other than GET or POST MUST reply `@Error`.
+- `@Push` of an instance hold MUST reply `@Error "bytes"`. `@Push id` of a
+  hold MUST reply `@Error id "bytes"`. The driver MUST NOT write the
+  hold's runtime token.
 - A string `"Listen"` MUST reply `@Error` and MUST NOT bind.
 - `@Listen port` MUST reply `@Listening "127.0.0.1" port` with the bound
   port and MUST bind `127.0.0.1`. `@Listen host port` MUST bind that host
@@ -34,4 +37,4 @@ Expected behavior:
 
 Postconditions:
 
-- Tests: `tests/edges.rs` (`req:edges-002`).
+- Tests: `tests/edges.rs` and `tests/reflect.rs` (`req:edges-002`).

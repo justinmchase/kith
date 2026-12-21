@@ -750,7 +750,7 @@ impl World {
             return Ok(());
         };
         for reply in replies {
-            self.deliver(parent, reply, Route::Up)?;
+            self.deliver(parent, builtin::sanitize_io_reply(reply), Route::Up)?;
         }
         Ok(())
     }
@@ -2390,11 +2390,14 @@ impl World {
             }
             Driver::Edge(driver) => {
                 let symbols = driver.speaks_symbols();
-                let replies = self.drive_edge(id, driver, message)?;
+                let replies = self
+                    .drive_edge(id, driver, message)?
+                    .into_iter()
+                    .map(builtin::sanitize_io_reply);
                 if symbols {
-                    replies.into_iter().map(symbolize_reply).collect()
+                    replies.map(symbolize_reply).collect()
                 } else {
-                    replies
+                    replies.collect()
                 }
             }
         };
@@ -2682,6 +2685,7 @@ impl World {
                 _ => false,
             });
         for reply in done.replies {
+            let reply = builtin::sanitize_io_reply(reply);
             let reply = if symbols {
                 symbolize_reply(reply)
             } else {

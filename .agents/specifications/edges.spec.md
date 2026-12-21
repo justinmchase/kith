@@ -37,6 +37,11 @@ capitals.
 - Device payloads match `Bytes`. `Chunk` is `"Chunk" value` on a single
   stream and `"Chunk" id value` on a multiplexed stream. `End` is `"End"`
   or `"End" id`.
+- An instance hold is not `Bytes` and is not text. `"Push"` of a hold
+  MUST reply `"Error" "bytes"`, or `"Error" id "bytes"` when the command
+  carries an id. The driver MUST NOT write the hold's runtime token.
+  A `"Chunk"` whose bytes are a hold copy MUST NOT be delivered as an
+  instance value and MUST NOT be readable as that token.
 - Network and listen accepts run off the dispatcher. `run_until_idle` MUST
   NOT block on them and MUST NOT fire `send after`. The host delivers the
   reply when the operation finishes. A local file syscall MAY finish during
