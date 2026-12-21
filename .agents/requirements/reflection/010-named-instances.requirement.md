@@ -1,6 +1,6 @@
 ---
 id: reflection-010
-title: A handler reflects only instances it can name, and cannot invent one
+title: A handler reflects only genuine instance values it can name
 spec_ref: .agents/specifications/reflection.spec.md#isolation; .agents/specifications/dispatch.spec.md#isolation
 ---
 
@@ -12,17 +12,22 @@ Preconditions:
 
 - `Ping` owns `Child` by port `child`, and `Child` owns `Leaf` by port
   `leaf`.
-- A handler of `Ping` evaluates `(reflect I)` or a navigation callable.
+- A parent MAY also hold an unnamed child.
+- A handler evaluates `(reflect I)` or a navigation callable.
 
 Expected behavior:
 
 - `(reflect child)` MUST succeed.
 - `(reflect (child child "leaf"))` MUST succeed after that one-hop
   navigation.
-- A lookalike `{ kind, id }` object whose `id` names `Leaf` MUST fail.
-  `Ping` cannot name `Leaf` until it navigates.
+- A reconstructed `{ kind, id }` object MUST fail with
+  `reflect expected an instance`, even when that id is already nameable.
 - `(reflect I)` of a live instance this turn cannot name through `this`,
   `parent`, a port child, a field hold, or one-hop navigation MUST fail.
+- An unnamed child MUST NOT be reflectable by forging its id, and MUST
+  NOT be reflectable before `(children this)` returns that instance.
+- After `(children this)` returns the unnamed child, `(reflect …)` of
+  that instance value MUST succeed.
 
 Postconditions:
 

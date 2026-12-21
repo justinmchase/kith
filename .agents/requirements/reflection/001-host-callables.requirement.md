@@ -20,6 +20,8 @@ Expected behavior:
   a `reflect child` statement.
 - `(reflect 1)` MUST fail. `(reflect null)` MUST fail.
 - `(reflect I)` MUST NOT mint or return a program-visible identity.
+- Completing `this` MUST NOT include a runtime id. `this.id` MUST NOT be
+  that id.
 
 Postconditions:
 

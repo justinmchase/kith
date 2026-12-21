@@ -20,7 +20,8 @@ capitals.
 
 - **Instance value**: the opaque hold a field, `send to`, or handler binding
   already uses for one running instance. It is not a program-visible
-  identity.
+  identity. A program MUST NOT read a runtime-minted identity from that
+  hold.
 - **Reflection snapshot**: the object `(reflect I)` returns for one instance.
   It is not a nested tree and not a World persistence snapshot.
 - **Handler instance binding**: `this`, `parent`, or a port name, bound in
@@ -60,6 +61,8 @@ capitals.
   MUST fail. The same instance-value rule applies to `(parent I)`,
   `(child I name)`, and `(children I)`.
 - `(reflect I)` MUST NOT mint or return a program-visible identity.
+- An instance hold MUST NOT expose a readable runtime id. Completing
+  `this` MUST NOT include that id. `this.id` MUST NOT be that id.
 
 ### Handler bindings
 
@@ -166,7 +169,14 @@ capitals.
 - A turn MUST NOT reflect an arbitrary instance it cannot name through
   those bindings and one-hop navigation.
 - A handler MUST NOT invent an instance from a host handle or a runtime
-  identity. `(reflect I)`, `(parent I)`, `(child I name)`, and
+  identity. A reconstructed `{ kind, id }` object MUST fail, even when
+  that id is already nameable. Only a genuine instance value from `this`,
+  `parent`, a port binding, a field hold, or a navigation result MAY be
+  reflected or navigated.
+- An unnamed child is not nameable until `(children I)` returns it. A
+  parent MUST NOT reflect an unnamed child by forging its id, and MUST
+  NOT reflect it before navigation returns that instance.
+- `(reflect I)`, `(parent I)`, `(child I name)`, and
   `(children I)` MUST fail when `I` is not an instance this turn can name
   through those bindings and one-hop navigation.
 - Reflection and navigation MUST NOT send.
@@ -309,7 +319,8 @@ holds an instance whose field holds the holder, `(reflect one)` still
 returns only that one instance.
 
 An unnamed child has no port name. `(child this "…")` cannot name it.
-`(children this)` includes it with the port children.
+`(children this)` includes it with the port children. Until that call
+returns the unnamed child, the parent MUST NOT reflect it.
 
 ## Why this design
 

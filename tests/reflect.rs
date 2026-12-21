@@ -228,7 +228,13 @@ component Ping {
       kids -> (length (children this));
       leafKids -> (length (children (child child "leaf")));
       rootParent -> (parent this);
-      complete { leafKind, childPortDecl, childKids, kids, leafKids, rootParent };
+      complete {
+        leafKind, childPortDecl, childKids, kids, leafKids, rootParent,
+        childHoldKind: (reflect (at (children this) 0)).kind,
+        leafHoldKind: (reflect (at (children child) 0)).kind,
+        childHasId: (has (at (children this) 0) "id"),
+        leafHasId: (has (at (children child) 0) "id")
+      };
     }
   }
 }
@@ -459,27 +465,52 @@ export scene Main {
 "#;
 
 const HANDLER_ROUTES: &str = r#"
+component Kid {
+  start {}
+}
+
 component Probe {
   field fromDown: string = "";
   field fromSelf: string = "";
   field fromElse: string = "";
+  field parentDown: boolean = false;
+  field parentSelf: boolean = false;
+  field parentElse: boolean = false;
+  field kidDown: string = "";
+  field kidSelf: string = "";
+  field kidElse: string = "";
+  kid: Kid;
   start {
     on down @Down {
       fromDown -> (reflect this).kind;
+      parentDown -> (eq parent null);
+      kidDown -> (reflect kid).kind;
       send self @Self;
     }
     on self @Self {
       fromSelf -> (reflect this).kind;
+      parentSelf -> (eq parent null);
+      kidSelf -> (reflect kid).kind;
       send self @Other;
     }
     else {
       fromElse -> (reflect this).kind;
-      complete { fromDown, fromSelf, fromElse };
+      parentElse -> (eq parent null);
+      kidElse -> (reflect kid).kind;
+      complete {
+        fromDown, fromSelf, fromElse,
+        parentDown, parentSelf, parentElse,
+        kidDown, kidSelf, kidElse
+      };
     }
   }
 }
 
-export scene Main { Probe() }
+export scene Main {
+  Probe() {
+    kid = Kid();
+  }
+}
 "#;
 
 const ON_UP_AND_UNQUALIFIED: &str = r#"
@@ -616,6 +647,18 @@ component Probe {
     on down @ForgeLeaf {
       complete (reflect { kind: (symbol "kith.instance"), id: 3 });
     }
+    on down @ForgeChild {
+      complete (reflect { kind: (symbol "kith.instance"), id: 2 });
+    }
+    on down @Hold {
+      complete { hasId: (has this "id"), childHasId: (has child "id") };
+    }
+    on down @Show {
+      complete this;
+    }
+    on down @ReadId {
+      complete this.id;
+    }
   }
 }
 
@@ -626,6 +669,31 @@ export scene Main {
     };
   }
 }
+"#;
+
+const UNNAMED_CHILD: &str = r#"
+component Kid {
+  field secret: number = 4;
+  start {}
+}
+
+component Probe {
+  start {
+    on down @Forge {
+      complete (reflect { kind: (symbol "kith.instance"), id: 2 });
+    }
+    on down @Kids {
+      complete {
+        count: (length (children this)),
+        kind: (reflect (at (children this) 0)).kind,
+        secret: (reflect (at (children this) 0)).fields.secret,
+        unnamedPort: (reflect (at (children this) 0)).port
+      };
+    }
+  }
+}
+
+export scene Main { Probe() }
 "#;
 
 #[test]
@@ -703,7 +771,13 @@ fn every_handler_route_sees_this() {
         json!({
             "fromDown": "Probe",
             "fromSelf": "Probe",
-            "fromElse": "Probe"
+            "fromElse": "Probe",
+            "parentDown": true,
+            "parentSelf": true,
+            "parentElse": true,
+            "kidDown": "Kid",
+            "kidSelf": "Kid",
+            "kidElse": "Kid"
         })
     );
 }
@@ -776,7 +850,11 @@ fn navigation_is_one_hop() {
             "childKids": 1.0,
             "kids": 1.0,
             "leafKids": 0.0,
-            "rootParent": null
+            "rootParent": null,
+            "childHoldKind": "Child",
+            "leafHoldKind": "Leaf",
+            "childHasId": false,
+            "leafHasId": false
         })
     );
 }
@@ -914,8 +992,74 @@ fn reflect_rejects_invented_and_unnamed_instances() {
 
     let mut world = start(NAMED_ONLY);
     let forged = fail_send(&mut world, doc::symbol("ForgeLeaf"));
-    assert!(
-        forged.contains("instance") || forged.contains("name"),
-        "{forged}"
+    assert_eq!(forged, "reflect expected an instance");
+
+    let mut world = start(NAMED_ONLY);
+    let named = fail_send(&mut world, doc::symbol("ForgeChild"));
+    assert_eq!(named, "reflect expected an instance");
+
+    let mut world = start(NAMED_ONLY);
+    send(&mut world, doc::symbol("Hold"));
+    assert_eq!(
+        completion(&world),
+        json!({ "hasId": false, "childHasId": false })
+    );
+}
+
+#[test]
+// req:reflection-001
+fn completing_this_does_not_expose_a_runtime_id() {
+    let mut world = start(NAMED_ONLY);
+    send(&mut world, doc::symbol("Hold"));
+    assert_eq!(
+        completion(&world),
+        json!({ "hasId": false, "childHasId": false })
+    );
+
+    let mut world = start(NAMED_ONLY);
+    send(&mut world, doc::symbol("Show"));
+    let held = completion(&world);
+    assert!(held.get("id").is_none(), "{held}");
+    assert_ne!(held.get("id"), Some(&json!(1.0)), "{held}");
+
+    let mut world = start(NAMED_ONLY);
+    send(&mut world, doc::symbol("ReadId"));
+    assert_ne!(completion(&world), json!(1.0));
+    assert!(completion(&world).get("id").is_none());
+}
+
+#[test]
+// req:reflection-010 req:reflection-002
+fn unnamed_child_is_reachable_only_through_children() {
+    let mut world = start(UNNAMED_CHILD);
+    let root = world.root_id();
+    world
+        .hold_dynamic_child(
+            root,
+            &kith::ast::Instance {
+                kind: "instance".into(),
+                component: "Kid".into(),
+                name: None,
+                key: None,
+                args: Vec::new(),
+                children: Vec::new(),
+                binding: None,
+            },
+        )
+        .expect("unnamed child");
+    world.run_until_idle().unwrap();
+
+    let forged = fail_send(&mut world, doc::symbol("Forge"));
+    assert_eq!(forged, "reflect expected an instance");
+
+    send(&mut world, doc::symbol("Kids"));
+    assert_eq!(
+        completion(&world),
+        json!({
+            "count": 1.0,
+            "kind": "Kid",
+            "secret": 4.0,
+            "unnamedPort": null
+        })
     );
 }

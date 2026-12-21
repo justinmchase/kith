@@ -21,6 +21,8 @@ Expected behavior:
 - `(children child)` MUST be the array of `Child`'s direct children, here
   one `Leaf` instance. `(children this)` on `Ping` MUST be one `Child`
   instance.
+- Each navigation result MUST be an instance value. `(reflect …)` of that
+  value MUST succeed. The value MUST NOT be a nested snapshot.
 - Neither call MUST return `Leaf` nested under `Child`.
 - `(child I name)` MUST fail when `name` is not a port of `I`.
 - `(children I)` on a leaf MUST be `[]`.

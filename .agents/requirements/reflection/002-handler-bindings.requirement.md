@@ -25,6 +25,8 @@ Expected behavior:
 - Field init and decorator bodies MUST NOT gain these bindings. Decorator
   `this` stays the decorated declaration.
 - `on up` and unqualified `on` MUST bind the same names as `on down`.
+- `on down`, `on self`, and `else` MUST bind `parent` and each declared
+  port name, not only `this`.
 
 Postconditions:
 
