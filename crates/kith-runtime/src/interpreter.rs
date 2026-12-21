@@ -2059,20 +2059,52 @@ impl World {
     }
 
     fn eval(&mut self, expression: &Json, bindings: &HashMap<String, Doc>) -> Result<Doc, Error> {
-        // Uffda reserves `this` as the evaluation subject. Handler `this` is
-        // the instance binding, so rewrite it before Uffda sees the tree.
-        // Field init and other non-handler evals do not bind `$kithThis`.
-        let rewritten;
-        let expression = if bindings.contains_key("$kithThis") {
-            rewritten = rewrite_handler_this(expression);
-            &rewritten
-        } else {
-            expression
-        };
-        match self.eval_slot(expression, bindings)? {
+        let expression = self.handler_expression(expression, bindings);
+        match self.eval_slot(&expression, bindings)? {
             Slot::Ready(value) => Ok(value),
             Slot::Async { .. } => Err(Error::new("async callee is only legal as a send payload")),
         }
+    }
+
+    fn handler_expression(&self, expression: &Json, bindings: &HashMap<String, Doc>) -> Json {
+        // Uffda reserves `this` as the evaluation subject. Handler `this` is
+        // the instance binding, so rewrite it before Uffda sees the tree.
+        // Field init and other non-handler evals do not bind `$kithThis`.
+        if bindings.contains_key("$kithThis") {
+            rewrite_handler_this(expression)
+        } else {
+            expression.clone()
+        }
+    }
+
+    fn eval_hold(
+        &mut self,
+        expression: &Json,
+        bindings: &HashMap<String, Doc>,
+        callable: &str,
+    ) -> Result<ActorId, Error> {
+        let expression = self.handler_expression(expression, bindings);
+        if invocation_name(&expression).is_some_and(|name| {
+            self.program.functions.iter().any(|item| item == name) || is_value_callable(name)
+        }) {
+            let value = self.eval(&expression, bindings)?;
+            return self.require_instance(&value, callable);
+        }
+        let (expression, extras) = self.lower_hosts(&expression, bindings)?;
+        let mut bindings = bindings.clone();
+        bindings.extend(extras);
+        let holds = self.hold_table();
+        let Some(token) = host::evaluate_hold_token(&expression, &bindings, &holds)? else {
+            return Err(Error::new(format!("{callable} expected an instance")));
+        };
+        let Some(id) = self
+            .instances
+            .iter()
+            .find_map(|(id, instance)| (instance.seal == token).then_some(*id))
+        else {
+            return Err(Error::new(format!("{callable} expected a live instance")));
+        };
+        self.require_named(id, callable)
     }
 
     fn eval_slot(
@@ -2707,6 +2739,8 @@ impl World {
             self.eval_payload(args.get(1..).unwrap_or(&[]), bindings)?
         };
         // `print` records the JSON observation tests read, and writes codec text.
+        // A hold is not a program-visible byte token, so redact before encode.
+        let payload = redact_holds(&payload);
         eprint!("{}", doc::encode(&payload)?);
         self.prints.push(project(&payload)?);
         Ok(doc::null())
@@ -2833,16 +2867,14 @@ impl World {
                 let [only] = args else {
                     return Err(Error::new("reflect expected one instance"));
                 };
-                let value = self.eval(only, bindings)?;
-                let id = self.require_instance(&value, "reflect")?;
+                let id = self.eval_hold(only, bindings, "reflect")?;
                 self.reflect_snapshot(id)
             }
             "parent" => {
                 let [only] = args else {
                     return Err(Error::new("parent expected one instance"));
                 };
-                let value = self.eval(only, bindings)?;
-                let id = self.require_instance(&value, "parent")?;
+                let id = self.eval_hold(only, bindings, "parent")?;
                 let parent = self.parent_instance(id);
                 self.remember_reflect_names(&parent);
                 Ok(parent)
@@ -2851,8 +2883,7 @@ impl World {
                 let [instance, port] = args else {
                     return Err(Error::new("child expected an instance and a port name"));
                 };
-                let value = self.eval(instance, bindings)?;
-                let id = self.require_instance(&value, "child")?;
+                let id = self.eval_hold(instance, bindings, "child")?;
                 let port = self.eval(port, bindings)?;
                 let Some(name) = doc::as_str(&port) else {
                     return Err(Error::new("child expected a port name"));
@@ -2865,8 +2896,7 @@ impl World {
                 let [only] = args else {
                     return Err(Error::new("children expected one instance"));
                 };
-                let value = self.eval(only, bindings)?;
-                let id = self.require_instance(&value, "children")?;
+                let id = self.eval_hold(only, bindings, "children")?;
                 let children = doc::array(
                     self.select_children(id)
                         .into_iter()
@@ -2971,6 +3001,10 @@ impl World {
         let Some(id) = self.instance_id(value) else {
             return Err(Error::new(format!("{callable} expected an instance")));
         };
+        self.require_named(id, callable)
+    }
+
+    fn require_named(&self, id: ActorId, callable: &str) -> Result<ActorId, Error> {
         if !self.instances.contains_key(&id) {
             return Err(Error::new(format!("{callable} expected a live instance")));
         }

@@ -64,7 +64,9 @@ capitals.
 - An instance hold MUST NOT expose a readable runtime id or any other
   runtime-minted identity. Completing `this` MUST NOT include that
   identity. `this.id` MUST NOT be that id. `this.seal` MUST be
-  unreadable.
+  unreadable. A program MUST NOT read that identity through any
+  expression or host callable, including `byte_length`, `byte_at`,
+  `bytes_slice`, and other byte operations.
 
 ### Handler bindings
 
@@ -173,9 +175,10 @@ capitals.
 - A handler MUST NOT invent an instance from a host handle or a runtime
   identity. A reconstructed object MUST fail, including `{ kind, id }`
   and `{ kind, seal }`, even when that identity matches a nameable
-  instance. A hardcoded seal MUST fail. Only a genuine instance value
-  from `this`, `parent`, a port binding, a field hold, or a navigation
-  result MAY be reflected or navigated.
+  instance. A hardcoded seal MUST fail. A byte copy or rebuilt bytes of
+  a hold MUST fail. Only a genuine instance value from `this`, `parent`,
+  a port binding, a field hold, or a navigation result MAY be reflected
+  or navigated.
 - An unnamed child is not nameable until `(children I)` returns it. A
   parent MUST NOT reflect an unnamed child by forging its id, and MUST
   NOT reflect it before navigation returns that instance.

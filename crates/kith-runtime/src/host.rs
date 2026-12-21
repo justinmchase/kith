@@ -117,6 +117,46 @@ pub(crate) fn evaluate_document_holds(
         .map_err(|error| Error::new(error.to_string()))?
 }
 
+/// Evaluate `expression` and return the live hold token only when the result
+/// is a genuine branded instance value. A byte copy of a hold has no brand.
+pub(crate) fn evaluate_hold_token(
+    expression: &Json,
+    bindings: &HashMap<String, Doc>,
+    holds: &HoldTable,
+) -> Result<Option<String>, Error> {
+    let expression = parse_expression(expression)?;
+    let captured = bindings.clone();
+    let table = holds.clone();
+    let mut evaluation = Evaluation::with_environment(expression, |mc| {
+        let values = captured
+            .iter()
+            .map(|(name, value)| {
+                (
+                    Rc::<str>::from(name.as_str()),
+                    materialize_doc(value, mc, Some(&table)),
+                )
+            })
+            .collect();
+        Environment::new(mc, None, values)
+    });
+    let result = evaluation
+        .finish()
+        .map_err(|error| Error::new(error.to_string()))?;
+    evaluation
+        .read_with_provenance(&result, |value| {
+            Ok(branded_hold_token(value).filter(|token| holds.hold_for(token).is_some()))
+        })
+        .map_err(|error| Error::new(error.to_string()))?
+}
+
+pub(crate) fn reject_hold(name: &str, value: &Doc) -> Result<(), Error> {
+    if is_hold_bytes(value) {
+        Err(Error::new(format!("{name} expected bytes")))
+    } else {
+        Ok(())
+    }
+}
+
 /// External edge: existing callers pass a JSON message. Matching runs on a
 /// data-codec document.
 pub fn match_message(
@@ -397,8 +437,24 @@ pub(crate) fn document_from_value(
             }
             Ok(doc::set(docs))
         }
-        _ => DataDocument::from_value(value.raw(), DataLimits::default())
-            .map_err(|error| Error::new(error.to_string())),
+        _ => {
+            let document = DataDocument::from_value(value.raw(), DataLimits::default())
+                .map_err(|error| Error::new(error.to_string()))?;
+            Ok(taint_unbranded_hold(document, holds))
+        }
+    }
+}
+
+/// Unbranded bytes that copy a live hold are not instance values. Drop the
+/// token so a later materialize cannot brand the copy.
+fn taint_unbranded_hold(document: Doc, holds: Option<&HoldTable>) -> Doc {
+    let Some(table) = holds else {
+        return document;
+    };
+    if table.token_for(&document).is_some() {
+        doc::bytes(Vec::new())
+    } else {
+        document
     }
 }
 

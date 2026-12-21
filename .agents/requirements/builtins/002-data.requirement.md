@@ -18,6 +18,8 @@ Expected behavior:
   outside `0`–`255`, a non-integer, or a non-array MUST fail.
 - `(byte_at bytes index)` MUST return that octet and MUST fail out of range.
   `(byte_length bytes)` MUST return the octet count.
+- An instance hold MUST NOT match `Bytes`. `(byte_length this)`,
+  `(byte_at this i)`, and `(bytes_slice this 0 n)` MUST fail.
 - `(bytes_concat a b …)` MUST require at least two byte values and append in
   order. `(bytes_slice bytes start end)` MUST be half-open and MUST fail
   when the range is out of bounds or `start > end`.
@@ -36,4 +38,4 @@ Expected behavior:
 
 Postconditions:
 
-- Tests: `tests/builtins.rs` (`req:builtins-002`).
+- Tests: `tests/builtins.rs` and `tests/reflect.rs` (`req:builtins-002`).

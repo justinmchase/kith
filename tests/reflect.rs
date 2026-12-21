@@ -722,6 +722,147 @@ component Probe {
 export scene Main { Probe() }
 "#;
 
+const BYTE_HOLD: &str = r#"
+import "kith:data" Bytes bytes byte_at byte_length bytes_slice;
+import "kith:encoding" hex_encode;
+import "kith:crypto" sha256_bytes;
+
+component Leaf {
+  field secret: number = 9;
+  start {}
+}
+
+component Child {
+  leaf: Leaf;
+  start {}
+}
+
+component One {
+  start {}
+}
+
+component Probe {
+  field one: any = null;
+  field raw: Bytes = (bytes []);
+  child: Child;
+  start {
+    on down @Len {
+      complete (byte_length this);
+    }
+    on down @At {
+      complete (byte_at this 0);
+    }
+    on down @Slice {
+      complete (bytes_slice this 0 27);
+    }
+    on down @LenChild {
+      complete (byte_length child);
+    }
+    on down @AtChild {
+      complete (byte_at child 0);
+    }
+    on down @SliceChild {
+      complete (bytes_slice child 0 27);
+    }
+    on down @LenLeaf {
+      complete (byte_length (child child "leaf"));
+    }
+    on down @SliceLeaf {
+      complete (bytes_slice (child child "leaf") 0 27);
+    }
+    on down @LenField {
+      complete (byte_length one);
+    }
+    on down @SliceField {
+      complete (bytes_slice one 0 27);
+    }
+    on down @ReflectSlice {
+      complete (reflect (bytes_slice this 0 27));
+    }
+    on down @ReflectChildSlice {
+      complete (reflect (bytes_slice child 0 27));
+    }
+    on down @ReflectLeafSlice {
+      complete (reflect (bytes_slice (child child "leaf") 0 27));
+    }
+    on down @ReflectFieldSlice {
+      complete (reflect (bytes_slice one 0 27));
+    }
+    on down @Rebuild {
+      complete (reflect (bytes [
+        (byte_at this 0) (byte_at this 1) (byte_at this 2)
+        (byte_at this 3) (byte_at this 4) (byte_at this 5)
+        (byte_at this 6) (byte_at this 7) (byte_at this 8)
+        (byte_at this 9) (byte_at this 10) (byte_at this 11)
+        (byte_at this 12) (byte_at this 13) (byte_at this 14)
+        (byte_at this 15) (byte_at this 16) (byte_at this 17)
+        (byte_at this 18) (byte_at this 19) (byte_at this 20)
+        (byte_at this 21) (byte_at this 22) (byte_at this 23)
+        (byte_at this 24) (byte_at this 25) (byte_at this 26)
+      ]));
+    }
+    on down @Print {
+      (print this);
+      complete true;
+    }
+    on down @StoreBytes {
+      raw -> this;
+      complete true;
+    }
+    on down @Hex {
+      complete (hex_encode this);
+    }
+    on down @Sha {
+      complete (sha256_bytes this);
+    }
+    on down @Kind {
+      complete {
+        thisKind: (reflect this).kind,
+        childKind: (reflect child).kind,
+        leafKind: (reflect (child child "leaf")).kind,
+        fieldKind: (reflect one).kind
+      };
+    }
+  }
+}
+
+export scene Main {
+  Probe() {
+    child = Child() {
+      leaf = Leaf();
+    };
+  }
+}
+"#;
+
+const BYTE_UNNAMED: &str = r#"
+import "kith:data" byte_at byte_length bytes_slice;
+
+component Kid {
+  field secret: number = 4;
+  start {}
+}
+
+component Probe {
+  start {
+    on down @Len {
+      complete (byte_length (at (children this) 0));
+    }
+    on down @At {
+      complete (byte_at (at (children this) 0) 0);
+    }
+    on down @Slice {
+      complete (reflect (bytes_slice (at (children this) 0) 0 27));
+    }
+    on down @Kids {
+      complete (reflect (at (children this) 0)).kind;
+    }
+  }
+}
+
+export scene Main { Probe() }
+"#;
+
 #[test]
 // req:reflection-001 req:reflection-003
 fn parent_handler_reflects_child_without_import() {
@@ -1116,4 +1257,156 @@ fn unnamed_child_is_reachable_only_through_children() {
             "unnamedPort": null
         })
     );
+}
+
+#[test]
+// req:reflection-001 req:reflection-010 req:builtins-002 req:edges-005 req:edges-006
+fn byte_operations_cannot_read_or_rebuild_a_hold() {
+    let mut world = start(BYTE_HOLD);
+    let root = world.root_id();
+    world.hold_field_instance(root, "one", "One").expect("hold");
+    world.run_until_idle().unwrap();
+
+    send(&mut world, doc::symbol("Kind"));
+    assert_eq!(
+        completion(&world),
+        json!({
+            "thisKind": "Probe",
+            "childKind": "Child",
+            "leafKind": "Leaf",
+            "fieldKind": "One"
+        })
+    );
+
+    let mut world = start(BYTE_HOLD);
+    let root = world.root_id();
+    world.hold_field_instance(root, "one", "One").expect("hold");
+    world.run_until_idle().unwrap();
+    send(&mut world, doc::symbol("Print"));
+    assert_eq!(completion(&world), json!(true));
+    let printed = world.prints();
+    assert_eq!(printed.len(), 1, "{printed:?}");
+    assert_eq!(
+        printed[0].get("kind").and_then(Json::as_str),
+        Some("s\"kith.instance\"")
+    );
+    let printed_text = format!("{printed:?}");
+    assert!(!printed_text.contains("kith.hold"), "{printed_text}");
+    assert!(printed[0].get("id").is_none(), "{printed_text}");
+    assert!(printed[0].get("seal").is_none(), "{printed_text}");
+
+    for message in [
+        "Len",
+        "At",
+        "Slice",
+        "LenChild",
+        "AtChild",
+        "SliceChild",
+        "LenLeaf",
+        "SliceLeaf",
+        "LenField",
+        "SliceField",
+        "ReflectSlice",
+        "ReflectChildSlice",
+        "ReflectLeafSlice",
+        "ReflectFieldSlice",
+        "Rebuild",
+        "StoreBytes",
+        "Hex",
+        "Sha",
+    ] {
+        let mut world = start(BYTE_HOLD);
+        let root = world.root_id();
+        world.hold_field_instance(root, "one", "One").expect("hold");
+        world.run_until_idle().unwrap();
+        let err = fail_send(&mut world, doc::symbol(message));
+        assert!(!err.is_empty(), "{message}: {err}");
+        assert_ne!(err, "27", "{message}: {err}");
+    }
+}
+
+#[test]
+// req:reflection-001 req:reflection-010
+fn unnamed_child_bytes_cannot_rebuild_a_hold() {
+    let mut world = start(BYTE_UNNAMED);
+    let root = world.root_id();
+    world
+        .hold_dynamic_child(
+            root,
+            &kith::ast::Instance {
+                kind: "instance".into(),
+                component: "Kid".into(),
+                name: None,
+                key: None,
+                args: Vec::new(),
+                children: Vec::new(),
+                binding: None,
+            },
+        )
+        .expect("unnamed child");
+    world.run_until_idle().unwrap();
+
+    send(&mut world, doc::symbol("Kids"));
+    assert_eq!(completion(&world), json!("Kid"));
+
+    let mut world = start(BYTE_UNNAMED);
+    let root = world.root_id();
+    world
+        .hold_dynamic_child(
+            root,
+            &kith::ast::Instance {
+                kind: "instance".into(),
+                component: "Kid".into(),
+                name: None,
+                key: None,
+                args: Vec::new(),
+                children: Vec::new(),
+                binding: None,
+            },
+        )
+        .expect("unnamed child");
+    world.run_until_idle().unwrap();
+    let len = fail_send(&mut world, doc::symbol("Len"));
+    assert!(!len.is_empty(), "{len}");
+    assert_ne!(len, "27", "{len}");
+
+    let mut world = start(BYTE_UNNAMED);
+    let root = world.root_id();
+    world
+        .hold_dynamic_child(
+            root,
+            &kith::ast::Instance {
+                kind: "instance".into(),
+                component: "Kid".into(),
+                name: None,
+                key: None,
+                args: Vec::new(),
+                children: Vec::new(),
+                binding: None,
+            },
+        )
+        .expect("unnamed child");
+    world.run_until_idle().unwrap();
+    let at = fail_send(&mut world, doc::symbol("At"));
+    assert!(!at.is_empty(), "{at}");
+
+    let mut world = start(BYTE_UNNAMED);
+    let root = world.root_id();
+    world
+        .hold_dynamic_child(
+            root,
+            &kith::ast::Instance {
+                kind: "instance".into(),
+                component: "Kid".into(),
+                name: None,
+                key: None,
+                args: Vec::new(),
+                children: Vec::new(),
+                binding: None,
+            },
+        )
+        .expect("unnamed child");
+    world.run_until_idle().unwrap();
+    let slice = fail_send(&mut world, doc::symbol("Slice"));
+    assert!(!slice.is_empty(), "{slice}");
 }

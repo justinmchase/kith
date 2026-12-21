@@ -26,6 +26,9 @@ Expected behavior:
   `reflect expected an instance`, even when that seal matches a nameable
   instance.
 - A hardcoded seal MUST fail with `reflect expected an instance`.
+- `(reflect (bytes_slice this 0 n))` MUST fail. A rebuilt byte copy of a
+  hold MUST fail. The same rule applies to a port child, a field hold, a
+  navigation result, and an unnamed child returned by `(children this)`.
 - `(reflect I)` of a live instance this turn cannot name through `this`,
   `parent`, a port child, a field hold, or one-hop navigation MUST fail.
 - An unnamed child MUST NOT be reflectable by forging its id or a

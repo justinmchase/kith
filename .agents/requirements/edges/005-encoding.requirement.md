@@ -21,9 +21,12 @@ Expected behavior:
   fail.
 - `(hex_encode …)` MUST be lowercase. An odd length or a non-hex digit MUST
   fail the decode.
+- `(hex_encode this)`, `(base64_encode this)`, and `(utf8_decode this)` MUST
+  fail when `this` is an instance hold.
 - The functions MUST be pure: they MUST NOT touch the filesystem, the
   network, or the process environment.
 
 Postconditions:
 
-- Tests: `src/builtin/encoding.rs` and `tests/edges.rs` (`req:edges-005`).
+- Tests: `src/builtin/encoding.rs`, `tests/edges.rs`, and `tests/reflect.rs`
+  (`req:edges-005`).

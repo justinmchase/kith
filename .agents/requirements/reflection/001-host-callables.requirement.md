@@ -23,6 +23,12 @@ Expected behavior:
 - Completing `this` MUST NOT include a runtime id or a `seal`. `this.id`
   MUST NOT be that id. `this.seal` MUST be unreadable. `(has this "seal")`
   MUST be false.
+- A handler that imports `kith:data` MUST NOT read a hold with
+  `(byte_length this)`, `(byte_at this i)`, or `(bytes_slice this 0 n)`.
+  Those calls MUST fail. The same calls MUST fail for a port child, a
+  field hold, a navigation result, and an unnamed child returned by
+  `(children this)`.
+- `(print this)` MUST NOT write the hold's runtime token.
 
 Postconditions:
 

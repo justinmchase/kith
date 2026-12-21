@@ -101,6 +101,7 @@ fn octets(value: &Doc) -> Result<Vec<u8>, Error> {
 }
 
 fn expect_bytes(name: &str, value: &Doc) -> Result<Vec<u8>, Error> {
+    crate::host::reject_hold(name, value)?;
     doc::as_bytes(value).ok_or_else(|| Error::new(format!("{name} expected bytes")))
 }
 
@@ -120,7 +121,9 @@ fn expect_arity(name: &str, args: &[Doc], arity: usize) -> Result<(), Error> {
 
 fn blob_parts(value: &Doc) -> Option<(String, Vec<u8>)> {
     let media = doc::as_str(&doc::get(value, "type")?)?;
-    let bytes = doc::as_bytes(&doc::get(value, "bytes")?)?;
+    let bytes_doc = doc::get(value, "bytes")?;
+    crate::host::reject_hold("blob", &bytes_doc).ok()?;
+    let bytes = doc::as_bytes(&bytes_doc)?;
     Some((media, bytes))
 }
 
@@ -145,7 +148,9 @@ fn buffer_doc(bytes: &[u8], start: usize, end: usize) -> Doc {
 }
 
 fn buffer_parts(value: &Doc) -> Option<(Vec<u8>, usize, usize)> {
-    let bytes = doc::as_bytes(&doc::get(value, "bytes")?)?;
+    let bytes_doc = doc::get(value, "bytes")?;
+    crate::host::reject_hold("buffer", &bytes_doc).ok()?;
+    let bytes = doc::as_bytes(&bytes_doc)?;
     let start = usize::try_from(doc::as_i64(&doc::get(value, "start")?)?).ok()?;
     let end = usize::try_from(doc::as_i64(&doc::get(value, "end")?)?).ok()?;
     if start > end || end > bytes.len() {

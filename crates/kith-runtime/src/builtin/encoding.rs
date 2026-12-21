@@ -28,7 +28,9 @@ fn text_arg(name: &str, args: &[Doc]) -> Result<String, Error> {
 }
 
 fn bytes_arg(name: &str, args: &[Doc]) -> Result<Vec<u8>, Error> {
-    doc::as_bytes(one(name, args)?).ok_or_else(|| Error::new(format!("{name} expected bytes")))
+    let value = one(name, args)?;
+    crate::host::reject_hold(name, value)?;
+    doc::as_bytes(value).ok_or_else(|| Error::new(format!("{name} expected bytes")))
 }
 
 fn utf8_encode(args: &[Doc]) -> Result<Doc, Error> {

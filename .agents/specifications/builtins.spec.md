@@ -89,6 +89,12 @@ is `b"…"` with canonical unpadded base64url. `@bytes` still decodes to the
 same value. `Blob` and `Buffer` are plain objects. Nothing
 in this module is mutable, and nothing reads a device.
 
+An instance hold is not a byte value. The `Bytes` rule MUST NOT match a
+hold. `(byte_length I)`, `(byte_at I index)`, `(bytes_slice I start end)`,
+`(bytes_concat …)`, `(blob type I)`, and `(buffer I)` MUST fail when an
+argument is an instance hold. Those calls MUST NOT return the hold's
+runtime token.
+
 | Export | Kind | Behavior |
 | --- | --- | --- |
 | `Bytes` | rule | Matches a byte value. |

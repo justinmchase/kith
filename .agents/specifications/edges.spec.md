@@ -179,7 +179,9 @@ Read chunks are at most 4096 octets.
 `import "kith:encoding" utf8_encode utf8_decode base64_encode base64_decode hex_encode hex_decode;`
 
 Pure. Invalid input MUST fail the expression. Byte arguments and results
-match `Bytes`.
+match `Bytes`. An instance hold is not a byte value. Encoding functions
+MUST fail when a byte argument is an instance hold, and MUST NOT emit that
+hold's runtime token.
 
 | Func | Returns |
 | --- | --- |
@@ -196,7 +198,8 @@ match `Bytes`.
 
 `(hmac_sha256 key data)` and `(sha256_bytes data)` are pure. `key` and
 `data` match `Bytes`. The result matches `Bytes`. `sha256(text)` stays the
-global for text.
+global for text. An instance hold is not a byte value. These functions
+MUST fail when a byte argument is an instance hold.
 
 `Crypto` `"Random" n` replies `"Bytes" bytes` of length `n`, or
 `"Error" reason` when `n` is not a non-negative whole number. The draw uses
