@@ -245,7 +245,10 @@ restore is determined. `(random)`, `(uniform Lo Hi)`, `(bernoulli p)`, and
 `(writeLine stream V…)`, and `(print V…)` write to a stream capability and
 return `undefined` this turn. `(print V…)` is `(writeLine stdout V…)`. World
 binds `stdin`, `stdout`, and `stderr` in handler scope. They are not Uffda
-globals. An unknown callee MUST fail evaluation.
+globals. `(reflect I)`, `(parent I)`, `(child I name)`, and `(children I)`
+are same-turn host callables, the same class as `(id)`. They are not Uffda
+globals and not imports. [Reflection](./reflection.spec.md) defines them.
+An unknown callee MUST fail evaluation.
 
 ### Identity
 

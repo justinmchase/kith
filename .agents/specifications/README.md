@@ -25,8 +25,10 @@ Kith MUST use these primitives rather than redefining them.
   the runtime check, and the built-in `Mock`.
 - [Decorators](./decorators.spec.md): decorator declarations and `[Name]`
   attributes on components, contracts, and scenes.
-- [Reflection](./reflection.spec.md): host observation of declarations,
-  live instances, metadata, the child tree, and expression AST.
+- [Reflection](./reflection.spec.md): `(reflect I)` snapshots one live
+  instance. `(parent I)`, `(child I name)`, and `(children I)` walk one
+  hop. Handler bindings `this`, `parent`, and port names. Host `World`
+  observation MAY remain as tooling.
 - [Scenes](./scenes.spec.md): the instance tree, port fills, scene parameters,
   placing instances, Uffda-shaped import/export, and `jsr:` program packages.
 - [Testing](./testing.spec.md): `[Test]` scenes, fixtures, `kith test`, and

@@ -1,5 +1,5 @@
 ---
-id: reflection-002
+id: reflection-012
 title: Kind reflection reports ports, fields, states, handlers, and decorator metadata
 spec_ref:
   - .agents/specifications/reflection.spec.md#declarations
@@ -28,4 +28,4 @@ Expected behavior:
 
 Postconditions:
 
-- Tests: `tests/reflect.rs` (`req:reflection-002`).
+- Tests: `tests/host_reflect.rs` (`req:reflection-012`).

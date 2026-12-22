@@ -30,12 +30,21 @@ pub fn match_with_rules(
     message: &Doc,
     rules: &[String],
 ) -> Result<Option<HashMap<String, Doc>>, Error> {
+    match_with_rules_holds(pattern, message, rules, None)
+}
+
+pub(crate) fn match_with_rules_holds(
+    pattern: &serde_json::Value,
+    message: &Doc,
+    rules: &[String],
+    holds: Option<&crate::host::HoldTable>,
+) -> Result<Option<HashMap<String, Doc>>, Error> {
     if !crate::host::symbol_names_match(pattern, message) {
         return Ok(None);
     }
     let prepared = crate::host::uffda_pattern(pattern);
     if !uses_rule(&prepared, rules) {
-        return crate::host::match_document(pattern, message);
+        return crate::host::match_document_holds(pattern, message, holds);
     }
     let parsed = parse_pattern(&prepared)?;
     let input = match &parsed {
@@ -53,7 +62,10 @@ pub fn match_with_rules(
     let graph = harness(&prepared, &parsed, rules)?;
     let names = binding_names(&parsed);
     let mut arena: Arena<Rootable![RuleExecution<'_>]> = Arena::try_new(|mc| {
-        let values = input.iter().map(|item| item.materialize(mc)).collect();
+        let values = input
+            .iter()
+            .map(|item| crate::host::materialize_doc(item, mc, holds))
+            .collect();
         RuleExecution::new(
             mc,
             Rc::clone(&graph),
@@ -82,8 +94,7 @@ pub fn match_with_rules(
         let mut bindings = HashMap::new();
         for name in names {
             if let Some(value) = binding_value(&matched, &name) {
-                let document = DataDocument::from_value(value, DataLimits::default())
-                    .map_err(|error| Error::new(error.to_string()))?;
+                let document = crate::host::document_from_value(value, holds)?;
                 bindings.insert(name, document);
             }
         }

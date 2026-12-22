@@ -54,17 +54,31 @@ capitals.
 
 ### Isolation
 
-- An actor MUST NOT read or write another actor's machine state.
-- The only inputs to a component turn are the instance's machine state and the
-  message being taken.
+- An actor MUST NOT write another actor's machine state.
+- A turn MAY read a reflection snapshot of `this`, `parent`, a port child,
+  an instance this instance holds in a field, or an instance a navigation
+  call returned from those, as [reflection](./reflection.spec.md#isolation)
+  defines. That read MUST NOT write the other instance.
+- A turn MUST NOT reflect an arbitrary instance it cannot name through
+  those bindings and one-hop navigation.
+- The inputs to a component turn are the instance's machine state, the
+  message being taken, and any live neighbor snapshot that turn reads.
 - The only outputs of a component turn are the next machine state, messages
   sent, host stream writes, and actors spawned or joined.
+- Messages remain the only communication that causes behavior. Reflection
+  and navigation do not send.
 
 ### Fairness and variation
 
 - The dispatcher SHOULD NOT starve a ready actor indefinitely.
 - The order in which ready actors run MUST NOT be part of a program's meaning.
 - A checker MUST be able to choose any order of ready actors.
+- Live neighbor fields and state make dispatch order observable. If a
+  handler reads a neighbor's snapshot before that neighbor has taken a
+  message, the snapshot differs from a schedule where the neighbor already
+  ran. A checker MUST be able to vary ready-actor order and observe both
+  snapshots. Metadata and `kind` do not vary with schedule; they are filled
+  at check.
 
 ## Mechanism
 

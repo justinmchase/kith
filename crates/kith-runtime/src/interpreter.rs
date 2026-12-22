@@ -6,7 +6,10 @@ use crate::builtin::{self, Driver};
 use crate::dispatch::{ActorId, Dispatcher, Message};
 use crate::doc::{self, Doc};
 use crate::error::Error;
-use crate::host::{self, evaluate_document, match_document, match_field_document};
+use crate::host::{
+    self, evaluate_document_holds, match_document, match_document_holds, match_field_document,
+    HoldTable,
+};
 use serde_json::{json, Value as Json};
 use std::collections::{BTreeMap, HashMap, HashSet};
 
@@ -68,6 +71,8 @@ pub(crate) struct InstanceState {
     phase: Option<String>,
     pub(crate) parent: Option<ActorId>,
     pub(crate) children: Vec<ChildRef>,
+    /// Opaque hold token. Programs MUST NOT read a runtime-minted identity.
+    seal: String,
     fields: HashMap<String, Doc>,
     pub(crate) field_json: HashMap<String, Json>,
     pub(crate) state: String,
@@ -107,6 +112,8 @@ pub struct World {
     clock_script: Option<Vec<Doc>>,
     clock_replies: Vec<Doc>,
     crypto_rng: u64,
+    /// Hold-token stream. Independent of program RNG and `(id)`.
+    seal_rng: u64,
     argv: Vec<String>,
     env: HashMap<String, String>,
     exit_code: Option<u8>,
@@ -119,6 +126,8 @@ pub struct World {
     module_fixtures: HashMap<String, ActorId>,
     /// Root of the current test space, when running `kith test`.
     space_root: Option<ActorId>,
+    /// Instance ids this handler turn may name for reflection and navigation.
+    reflect_scope: Option<HashSet<ActorId>>,
 }
 
 struct IoHub {
@@ -531,6 +540,7 @@ impl World {
             clock_script: None,
             clock_replies: Vec::new(),
             crypto_rng: 0x00c0_ffee,
+            seal_rng: builtin::entropy_seed() | 1,
             argv: Vec::new(),
             env: std::env::vars().collect(),
             exit_code: None,
@@ -541,6 +551,7 @@ impl World {
             pending_dynamic: Vec::new(),
             module_fixtures: HashMap::new(),
             space_root: None,
+            reflect_scope: None,
         };
         world.spawn_instance(&root, None)?;
         world.enqueue_inits()?;
@@ -570,6 +581,7 @@ impl World {
             clock_script: None,
             clock_replies: Vec::new(),
             crypto_rng: 0x00c0_ffee,
+            seal_rng: builtin::entropy_seed() | 1,
             argv: Vec::new(),
             env: std::env::vars().collect(),
             exit_code: None,
@@ -580,6 +592,7 @@ impl World {
             pending_dynamic: Vec::new(),
             module_fixtures: HashMap::new(),
             space_root: None,
+            reflect_scope: None,
         })
     }
 
@@ -661,14 +674,14 @@ impl World {
 
     pub fn result_document(&self) -> Doc {
         if let Some(output) = self.output_document(self.root_id()) {
-            return output;
+            return redact_holds(&output);
         }
         let fields = self
             .instances
             .get(&self.root_id())
             .map(|instance| instance.fields.clone())
             .unwrap_or_default();
-        doc::object(fields)
+        redact_holds(&doc::object(fields))
     }
 
     fn output_document(&self, id: ActorId) -> Option<Doc> {
@@ -737,7 +750,7 @@ impl World {
             return Ok(());
         };
         for reply in replies {
-            self.deliver(parent, reply, Route::Up)?;
+            self.deliver(parent, builtin::sanitize_io_reply(reply), Route::Up)?;
         }
         Ok(())
     }
@@ -957,6 +970,7 @@ impl World {
                 ]),
             ),
             ("cryptoRng", doc::number(self.crypto_rng as f64)),
+            ("sealRng", doc::number(self.seal_rng as f64)),
             (
                 "argv",
                 doc::array(self.argv.iter().cloned().map(doc::string)),
@@ -1000,6 +1014,31 @@ impl World {
                     .ok_or_else(|| Error::new("instance missing id"))?,
             );
             instances.insert(id, restore_instance(&entry)?);
+        }
+        let mut seal_rng = doc::as_u64(&doc::get(&snapshot, "sealRng").unwrap_or_else(doc::null))
+            .unwrap_or(0x51ea_15ea);
+        for instance in instances.values_mut() {
+            if instance.seal.is_empty() {
+                instance.seal = format!(
+                    "{:08x}{:08x}",
+                    builtin::id_random(&mut seal_rng),
+                    builtin::id_random(&mut seal_rng)
+                );
+            }
+        }
+        let seals: HashMap<ActorId, String> = instances
+            .iter()
+            .map(|(id, instance)| (*id, instance.seal.clone()))
+            .collect();
+        for instance in instances.values_mut() {
+            for value in instance.fields.values_mut() {
+                *value = reseal_holds(value, &seals);
+            }
+            instance.field_json = project_map(&instance.fields)?;
+            if let Some(completion) = instance.completion.as_mut() {
+                *completion = reseal_holds(completion, &seals);
+                instance.completion_json = Some(project(completion)?);
+            }
         }
         for instance in instances.values_mut() {
             if let Some(component) = program.component(&instance.kind) {
@@ -1087,6 +1126,7 @@ impl World {
             clock_replies,
             crypto_rng: doc::as_u64(&doc::get(&snapshot, "cryptoRng").unwrap_or_else(doc::null))
                 .unwrap_or(0x00c0_ffee),
+            seal_rng,
             argv: doc::items(&doc::get(&snapshot, "argv").unwrap_or_else(doc::null))
                 .unwrap_or_default()
                 .iter()
@@ -1111,6 +1151,7 @@ impl World {
             pending_dynamic: Vec::new(),
             module_fixtures: HashMap::new(),
             space_root: None,
+            reflect_scope: None,
         })
     }
 
@@ -1316,6 +1357,7 @@ impl World {
         let id = ActorId(self.next_id);
         self.next_id += 1;
         self.dispatcher.register(id);
+        let seal = self.mint_seal();
         let field_json = project_map(&fields)?;
         let mut claims = component.fulfills.clone();
         let mut driver = self.driver_for(kind);
@@ -1331,6 +1373,7 @@ impl World {
                 phase: None,
                 parent,
                 children: Vec::new(),
+                seal,
                 fields,
                 field_json,
                 state: start,
@@ -1481,13 +1524,23 @@ impl World {
             if !route_matches(&handler.route, route) {
                 continue;
             }
-            if let Some(mut bindings) = match_handler(handler, message, &self.program.rules)? {
+            let holds = self.hold_table();
+            if let Some(mut bindings) =
+                match_handler(handler, message, &self.program.rules, Some(&holds))?
+            {
                 for (name, value) in &fields {
                     bindings.entry(name.clone()).or_insert(value.clone());
                 }
                 bind_world(&mut bindings);
-                self.begin_contract_turn(id, &component, message, route)?;
+                self.bind_handler_instances(id, &component, &mut bindings);
+                self.begin_reflect_scope(id);
+                let started = self.begin_contract_turn(id, &component, message, route);
+                if let Err(error) = started {
+                    self.reflect_scope = None;
+                    return Err(error);
+                }
                 let result = self.run_statements(id, &handler.body, &bindings);
+                self.reflect_scope = None;
                 if let Some(instance) = self.instances.get_mut(&id) {
                     instance.phase = None;
                 }
@@ -1812,7 +1865,8 @@ impl World {
             ("port", port.map(doc::string).unwrap_or_else(doc::null)),
             ("key", key.clone()),
         ]);
-        Ok(match_program(filter, &record, &self.program.rules)?.is_some())
+        let holds = self.hold_table();
+        Ok(match_program_holds(filter, &record, &self.program.rules, Some(&holds))?.is_some())
     }
 
     fn record_release(&mut self, id: ActorId, filter: &Json) -> Result<(), Error> {
@@ -1864,7 +1918,7 @@ impl World {
                     extra.push(child.id);
                 }
                 for value in instance.fields.values() {
-                    collect_instance_refs(value, &mut extra);
+                    self.collect_instance_refs(value, &mut extra);
                 }
                 stack.extend(extra);
             }
@@ -2005,10 +2059,52 @@ impl World {
     }
 
     fn eval(&mut self, expression: &Json, bindings: &HashMap<String, Doc>) -> Result<Doc, Error> {
-        match self.eval_slot(expression, bindings)? {
+        let expression = self.handler_expression(expression, bindings);
+        match self.eval_slot(&expression, bindings)? {
             Slot::Ready(value) => Ok(value),
             Slot::Async { .. } => Err(Error::new("async callee is only legal as a send payload")),
         }
+    }
+
+    fn handler_expression(&self, expression: &Json, bindings: &HashMap<String, Doc>) -> Json {
+        // Uffda reserves `this` as the evaluation subject. Handler `this` is
+        // the instance binding, so rewrite it before Uffda sees the tree.
+        // Field init and other non-handler evals do not bind `$kithThis`.
+        if bindings.contains_key("$kithThis") {
+            rewrite_handler_this(expression)
+        } else {
+            expression.clone()
+        }
+    }
+
+    fn eval_hold(
+        &mut self,
+        expression: &Json,
+        bindings: &HashMap<String, Doc>,
+        callable: &str,
+    ) -> Result<ActorId, Error> {
+        let expression = self.handler_expression(expression, bindings);
+        if invocation_name(&expression).is_some_and(|name| {
+            self.program.functions.iter().any(|item| item == name) || is_value_callable(name)
+        }) {
+            let value = self.eval(&expression, bindings)?;
+            return self.require_instance(&value, callable);
+        }
+        let (expression, extras) = self.lower_hosts(&expression, bindings)?;
+        let mut bindings = bindings.clone();
+        bindings.extend(extras);
+        let holds = self.hold_table();
+        let Some(token) = host::evaluate_hold_token(&expression, &bindings, &holds)? else {
+            return Err(Error::new(format!("{callable} expected an instance")));
+        };
+        let Some(id) = self
+            .instances
+            .iter()
+            .find_map(|(id, instance)| (instance.seal == token).then_some(*id))
+        else {
+            return Err(Error::new(format!("{callable} expected a live instance")));
+        };
+        self.require_named(id, callable)
     }
 
     fn eval_slot(
@@ -2040,6 +2136,9 @@ impl World {
                 "random" | "uniform" | "bernoulli" | "normal" | "id" => {
                     return Ok(Slot::Ready(self.host_draw(name, args, bindings)?));
                 }
+                "reflect" | "parent" | "child" | "children" => {
+                    return Ok(Slot::Ready(self.host_reflect(name, args, bindings)?));
+                }
                 "write" | "writeLine" | "print" => {
                     let value = self.eval_write(name, args, bindings)?;
                     return Ok(Slot::Ready(value));
@@ -2067,7 +2166,12 @@ impl World {
         let (expression, extras) = self.lower_hosts(expression, bindings)?;
         let mut bindings = bindings.clone();
         bindings.extend(extras);
-        Ok(Slot::Ready(evaluate_document(&expression, &bindings)?))
+        let holds = self.hold_table();
+        Ok(Slot::Ready(evaluate_document_holds(
+            &expression,
+            &bindings,
+            Some(&holds),
+        )?))
     }
 
     fn lower_hosts(
@@ -2117,13 +2221,31 @@ impl World {
     }
 
     fn field_matches(&self, pattern: &Json, value: &Doc) -> Result<bool, Error> {
+        if self.instance_id(value).is_some() {
+            if pattern_is_any(pattern) {
+                return Ok(true);
+            }
+            if let Some(kind) = component_array_kind(pattern) {
+                if self.program.component(kind).is_some() {
+                    return Ok(self.instance_array_matches(kind, value));
+                }
+            }
+            return Ok(false);
+        }
         if let Some(kind) = component_array_kind(pattern) {
             if self.program.component(kind).is_some() {
                 return Ok(self.instance_array_matches(kind, value));
             }
         }
         if builtin::uses_rule(pattern, &self.program.rules) {
-            return Ok(builtin::match_with_rules(pattern, value, &self.program.rules)?.is_some());
+            let holds = self.hold_table();
+            return Ok(builtin::match_with_rules_holds(
+                pattern,
+                value,
+                &self.program.rules,
+                Some(&holds),
+            )?
+            .is_some());
         }
         match_field_document(pattern, value)
     }
@@ -2133,7 +2255,7 @@ impl World {
             return false;
         };
         items.iter().all(|item| {
-            instance_id(item).is_some_and(|id| {
+            self.instance_id(item).is_some_and(|id| {
                 self.instances
                     .get(&id)
                     .is_some_and(|instance| instance.kind == kind)
@@ -2161,7 +2283,7 @@ impl World {
         for kind in kinds {
             created.push(self.spawn_kind(kind, Some(id), &[])?);
         }
-        let refs = doc::array(created.iter().copied().map(instance_ref));
+        let refs = doc::array(created.iter().copied().map(|id| self.instance_ref(id)));
         let projected = project(&refs)?;
         let instance = self.instances.get_mut(&id).expect("holder");
         instance.fields.insert(field.to_string(), refs);
@@ -2189,7 +2311,7 @@ impl World {
             return Err(Error::new(format!("unknown field {field}")));
         }
         let created = self.spawn_kind(kind, Some(id), &[])?;
-        let value = instance_ref(created);
+        let value = self.instance_ref(created);
         let projected = project(&value)?;
         let instance = self.instances.get_mut(&id).expect("holder");
         instance.fields.insert(field.to_string(), value);
@@ -2208,7 +2330,7 @@ impl World {
         if let Some(items) = doc::items(value) {
             let mut targets = Vec::with_capacity(items.len());
             for item in items {
-                let Some(target) = instance_id(&item) else {
+                let Some(target) = self.instance_id(&item) else {
                     return Err(Error::new(format!(
                         "send to {name} element is not an instance"
                     )));
@@ -2217,7 +2339,7 @@ impl World {
             }
             Ok((targets, Route::Offer))
         } else {
-            let Some(target) = instance_id(value) else {
+            let Some(target) = self.instance_id(value) else {
                 return Err(Error::new(format!("send to {name} is not an instance")));
             };
             Ok((vec![target], Route::Down))
@@ -2268,11 +2390,14 @@ impl World {
             }
             Driver::Edge(driver) => {
                 let symbols = driver.speaks_symbols();
-                let replies = self.drive_edge(id, driver, message)?;
+                let replies = self
+                    .drive_edge(id, driver, message)?
+                    .into_iter()
+                    .map(builtin::sanitize_io_reply);
                 if symbols {
-                    replies.into_iter().map(symbolize_reply).collect()
+                    replies.map(symbolize_reply).collect()
                 } else {
-                    replies
+                    replies.collect()
                 }
             }
         };
@@ -2307,7 +2432,10 @@ impl World {
             return Ok((script, Vec::new()));
         }
         let step = script.steps[script.cursor].clone();
-        let Some(bindings) = match_program(&step.pattern, message, &self.program.rules)? else {
+        let holds = self.hold_table();
+        let Some(bindings) =
+            match_program_holds(&step.pattern, message, &self.program.rules, Some(&holds))?
+        else {
             return Ok((script, Vec::new()));
         };
         script.cursor += 1;
@@ -2557,6 +2685,7 @@ impl World {
                 _ => false,
             });
         for reply in done.replies {
+            let reply = builtin::sanitize_io_reply(reply);
             let reply = if symbols {
                 symbolize_reply(reply)
             } else {
@@ -2614,6 +2743,8 @@ impl World {
             self.eval_payload(args.get(1..).unwrap_or(&[]), bindings)?
         };
         // `print` records the JSON observation tests read, and writes codec text.
+        // A hold is not a program-visible byte token, so redact before encode.
+        let payload = redact_holds(&payload);
         eprint!("{}", doc::encode(&payload)?);
         self.prints.push(project(&payload)?);
         Ok(doc::null())
@@ -2700,6 +2831,284 @@ impl World {
         Ok(doc::string(text))
     }
 
+    fn bind_handler_instances(
+        &self,
+        id: ActorId,
+        component: &Component,
+        bindings: &mut HashMap<String, Doc>,
+    ) {
+        let this = self.instance_ref(id);
+        bindings.insert("this".into(), this.clone());
+        bindings.insert("$kithThis".into(), this);
+        let parent = self
+            .instances
+            .get(&id)
+            .and_then(|instance| instance.parent)
+            .filter(|parent| self.instances.contains_key(parent));
+        bindings.insert(
+            "parent".into(),
+            parent
+                .map(|parent| self.instance_ref(parent))
+                .unwrap_or_else(doc::null),
+        );
+        for port in &component.ports {
+            let value = self
+                .child(id, &port.name)
+                .map(|child| self.instance_ref(child))
+                .unwrap_or_else(doc::null);
+            bindings.insert(port.name.clone(), value);
+        }
+    }
+
+    fn host_reflect(
+        &mut self,
+        name: &str,
+        args: &[Json],
+        bindings: &HashMap<String, Doc>,
+    ) -> Result<Doc, Error> {
+        match name {
+            "reflect" => {
+                let [only] = args else {
+                    return Err(Error::new("reflect expected one instance"));
+                };
+                let id = self.eval_hold(only, bindings, "reflect")?;
+                self.reflect_snapshot(id)
+            }
+            "parent" => {
+                let [only] = args else {
+                    return Err(Error::new("parent expected one instance"));
+                };
+                let id = self.eval_hold(only, bindings, "parent")?;
+                let parent = self.parent_instance(id);
+                self.remember_reflect_names(&parent);
+                Ok(parent)
+            }
+            "child" => {
+                let [instance, port] = args else {
+                    return Err(Error::new("child expected an instance and a port name"));
+                };
+                let id = self.eval_hold(instance, bindings, "child")?;
+                let port = self.eval(port, bindings)?;
+                let Some(name) = doc::as_str(&port) else {
+                    return Err(Error::new("child expected a port name"));
+                };
+                let child = self.child_named(id, &name)?;
+                self.remember_reflect_names(&child);
+                Ok(child)
+            }
+            "children" => {
+                let [only] = args else {
+                    return Err(Error::new("children expected one instance"));
+                };
+                let id = self.eval_hold(only, bindings, "children")?;
+                let children = doc::array(
+                    self.select_children(id)
+                        .into_iter()
+                        .map(|child| self.instance_ref(child)),
+                );
+                self.remember_reflect_names(&children);
+                Ok(children)
+            }
+            _ => Err(Error::new(format!("unknown built-in function {name}"))),
+        }
+    }
+
+    fn begin_reflect_scope(&mut self, id: ActorId) {
+        let mut scope = HashSet::new();
+        scope.insert(id);
+        if let Some(instance) = self.instances.get(&id) {
+            if let Some(parent) = instance.parent {
+                if self.instances.contains_key(&parent) {
+                    scope.insert(parent);
+                }
+            }
+            for child in &instance.children {
+                if child.key.is_some() {
+                    scope.insert(child.id);
+                }
+            }
+            for value in instance.fields.values() {
+                let mut held = Vec::new();
+                self.collect_instance_refs(value, &mut held);
+                scope.extend(held);
+            }
+        }
+        self.reflect_scope = Some(scope);
+    }
+
+    fn remember_reflect_names(&mut self, value: &Doc) {
+        if self.reflect_scope.is_none() {
+            return;
+        }
+        let mut ids = Vec::new();
+        self.collect_instance_refs(value, &mut ids);
+        if let Some(scope) = self.reflect_scope.as_mut() {
+            scope.extend(ids);
+        }
+    }
+
+    fn mint_seal(&mut self) -> String {
+        format!(
+            "{:08x}{:08x}",
+            builtin::id_random(&mut self.seal_rng),
+            builtin::id_random(&mut self.seal_rng)
+        )
+    }
+
+    fn hold_table(&self) -> HoldTable {
+        let mut table = HoldTable::default();
+        for instance in self.instances.values() {
+            table.insert(instance.seal.clone(), host::hold_bytes(&instance.seal));
+        }
+        table
+    }
+
+    fn instance_ref(&self, id: ActorId) -> Doc {
+        let seal = self
+            .instances
+            .get(&id)
+            .map(|instance| instance.seal.clone())
+            .unwrap_or_default();
+        host::hold_bytes(&seal)
+    }
+
+    fn instance_id(&self, value: &Doc) -> Option<ActorId> {
+        let seal = host::hold_token(value)?;
+        self.instances.iter().find_map(|(id, instance)| {
+            if instance.seal == seal {
+                Some(*id)
+            } else {
+                None
+            }
+        })
+    }
+
+    fn collect_instance_refs(&self, value: &Doc, into: &mut Vec<ActorId>) {
+        if let Some(id) = self.instance_id(value) {
+            into.push(id);
+            return;
+        }
+        if let Some(items) = doc::items(value) {
+            for item in items {
+                self.collect_instance_refs(&item, into);
+            }
+            return;
+        }
+        if let Some(entries) = doc::entries(value) {
+            for (_, child) in entries {
+                self.collect_instance_refs(&child, into);
+            }
+        }
+    }
+
+    fn require_instance(&self, value: &Doc, callable: &str) -> Result<ActorId, Error> {
+        let Some(id) = self.instance_id(value) else {
+            return Err(Error::new(format!("{callable} expected an instance")));
+        };
+        self.require_named(id, callable)
+    }
+
+    fn require_named(&self, id: ActorId, callable: &str) -> Result<ActorId, Error> {
+        if !self.instances.contains_key(&id) {
+            return Err(Error::new(format!("{callable} expected a live instance")));
+        }
+        let Some(scope) = &self.reflect_scope else {
+            return Err(Error::new(format!("{callable} is only legal in a handler")));
+        };
+        if !scope.contains(&id) {
+            return Err(Error::new(format!("{callable} cannot name that instance")));
+        }
+        Ok(id)
+    }
+
+    fn parent_instance(&self, id: ActorId) -> Doc {
+        self.instances
+            .get(&id)
+            .and_then(|instance| instance.parent)
+            .filter(|parent| self.instances.contains_key(parent))
+            .map(|parent| self.instance_ref(parent))
+            .unwrap_or_else(doc::null)
+    }
+
+    fn child_named(&self, id: ActorId, name: &str) -> Result<Doc, Error> {
+        let kind = self
+            .instances
+            .get(&id)
+            .map(|instance| instance.kind.as_str())
+            .ok_or_else(|| Error::new("child expected a live instance"))?;
+        let declared = self
+            .program
+            .component(kind)
+            .is_some_and(|component| component.ports.iter().any(|port| port.name == name));
+        if !declared {
+            return Err(Error::new(format!("unknown port {name}")));
+        }
+        self.child(id, name)
+            .map(|child| self.instance_ref(child))
+            .ok_or_else(|| Error::new(format!("unfilled port {name}")))
+    }
+
+    fn fill_port(&self, id: ActorId) -> Doc {
+        let Some(parent) = self.instances.get(&id).and_then(|instance| instance.parent) else {
+            return doc::null();
+        };
+        let Some(parent_state) = self.instances.get(&parent) else {
+            return doc::null();
+        };
+        parent_state
+            .children
+            .iter()
+            .find(|child| child.id == id)
+            .and_then(|child| child.key.clone())
+            .map(doc::string)
+            .unwrap_or_else(doc::null)
+    }
+
+    fn reflect_snapshot(&self, id: ActorId) -> Result<Doc, Error> {
+        let instance = self
+            .instances
+            .get(&id)
+            .ok_or_else(|| Error::new("reflect expected a live instance"))?;
+        let component = self
+            .program
+            .component(&instance.kind)
+            .ok_or_else(|| Error::new(format!("unknown kind {}", instance.kind)))?;
+        let states = doc::array(
+            component
+                .states
+                .iter()
+                .map(|state| doc::string(&state.name)),
+        );
+        let ports = doc::array(component.ports.iter().map(|port| {
+            doc::object([
+                ("name", doc::string(&port.name)),
+                ("component", doc::string(&port.component)),
+            ])
+        }));
+        let fulfills = doc::array(component.fulfills.iter().map(|name| doc::string(name)));
+        let mut metadata = Vec::new();
+        for (name, value) in &component.metadata {
+            metadata.push((name.clone(), doc::from_json(value)?));
+        }
+        let mut fields = Vec::new();
+        for field in &component.fields {
+            if let Some(value) = instance.fields.get(&field.name) {
+                fields.push((field.name.clone(), value.clone()));
+            }
+        }
+        Ok(doc::object([
+            ("kind", doc::string(&instance.kind)),
+            ("state", doc::string(&instance.state)),
+            ("states", states),
+            ("completed", doc::boolean(instance.completed)),
+            ("metadata", doc::object(metadata)),
+            ("fields", doc::object(fields)),
+            ("fulfills", fulfills),
+            ("port", self.fill_port(id)),
+            ("ports", ports),
+        ]))
+    }
+
     fn one_number(
         &mut self,
         name: &str,
@@ -2769,7 +3178,16 @@ impl World {
 fn is_value_callable(name: &str) -> bool {
     matches!(
         name,
-        "rand" | "random" | "uniform" | "bernoulli" | "normal" | "id"
+        "rand"
+            | "random"
+            | "uniform"
+            | "bernoulli"
+            | "normal"
+            | "id"
+            | "reflect"
+            | "parent"
+            | "child"
+            | "children"
     )
 }
 
@@ -2829,6 +3247,27 @@ fn rand_args(expression: &Json) -> Option<(&Json, &Json)> {
     match invocation_args(expression) {
         [lo, hi] => Some((lo, hi)),
         _ => None,
+    }
+}
+
+fn rewrite_handler_this(expression: &Json) -> Json {
+    match expression {
+        Json::Array(items) => Json::Array(items.iter().map(rewrite_handler_this).collect()),
+        Json::Object(map) => {
+            if map.get("kind").and_then(Json::as_str) == Some("reference")
+                && map.get("name").and_then(Json::as_str) == Some("this")
+            {
+                let mut rewritten = map.clone();
+                rewritten.insert("name".into(), Json::String("$kithThis".into()));
+                return Json::Object(rewritten);
+            }
+            let mut out = serde_json::Map::new();
+            for (key, value) in map {
+                out.insert(key.clone(), rewrite_handler_this(value));
+            }
+            Json::Object(out)
+        }
+        other => other.clone(),
     }
 }
 
@@ -3059,10 +3498,19 @@ fn match_program(
     message: &Doc,
     rules: &[String],
 ) -> Result<Option<HashMap<String, Doc>>, Error> {
+    match_program_holds(pattern, message, rules, None)
+}
+
+fn match_program_holds(
+    pattern: &Json,
+    message: &Doc,
+    rules: &[String],
+    holds: Option<&HoldTable>,
+) -> Result<Option<HashMap<String, Doc>>, Error> {
     if builtin::uses_rule(pattern, rules) {
-        builtin::match_with_rules(pattern, message, rules)
+        builtin::match_with_rules_holds(pattern, message, rules, holds)
     } else {
-        match_document(pattern, message)
+        match_document_holds(pattern, message, holds)
     }
 }
 
@@ -3070,9 +3518,10 @@ fn match_handler(
     handler: &crate::ast::Handler,
     message: &Doc,
     rules: &[String],
+    holds: Option<&HoldTable>,
 ) -> Result<Option<HashMap<String, Doc>>, Error> {
     let Some(item_pattern) = &handler.item else {
-        return match_program(&handler.pattern, message, rules);
+        return match_program_holds(&handler.pattern, message, rules, holds);
     };
     let Some(items) = doc::items(message) else {
         return Ok(None);
@@ -3080,10 +3529,10 @@ fn match_handler(
     let [acc, item] = items.as_slice() else {
         return Ok(None);
     };
-    let Some(mut bindings) = match_program(&handler.pattern, acc, rules)? else {
+    let Some(mut bindings) = match_program_holds(&handler.pattern, acc, rules, holds)? else {
         return Ok(None);
     };
-    let Some(item_bindings) = match_program(item_pattern, item, rules)? else {
+    let Some(item_bindings) = match_program_holds(item_pattern, item, rules, holds)? else {
         return Ok(None);
     };
     bindings.extend(item_bindings);
@@ -4021,13 +4470,31 @@ pub(crate) fn field_in_state(field: &Field, state: &str) -> bool {
     field_clause(field, state).is_some()
 }
 
+fn reserved_handler_name(name: &str) -> bool {
+    name == "this" || name == "parent"
+}
+
 fn check_field_port_names(component: &Component) -> Result<(), Error> {
     let fields: HashSet<&str> = component
         .fields
         .iter()
         .map(|field| field.name.as_str())
         .collect();
+    for field in &component.fields {
+        if reserved_handler_name(&field.name) {
+            return Err(Error::new(format!(
+                "field {} is reserved on {}",
+                field.name, component.name
+            )));
+        }
+    }
     for port in &component.ports {
+        if reserved_handler_name(&port.name) {
+            return Err(Error::new(format!(
+                "port {} is reserved on {}",
+                port.name, component.name
+            )));
+        }
         if fields.contains(port.name.as_str()) {
             return Err(Error::new(format!(
                 "{} is both a field and a port on {}",
@@ -4318,6 +4785,7 @@ fn instance_document(id: u64, instance: &InstanceState) -> Result<Doc, Error> {
     Ok(doc::object([
         ("id", doc::number(id as f64)),
         ("kind", doc::string(&instance.kind)),
+        ("seal", doc::string(&instance.seal)),
         (
             "parent",
             instance
@@ -4459,6 +4927,7 @@ fn restore_instance(entry: &Doc) -> Result<InstanceState, Error> {
         phase: None,
         parent,
         children,
+        seal: doc::as_str(&doc::get(entry, "seal").unwrap_or_else(doc::null)).unwrap_or_default(),
         fields,
         field_json,
         state: doc::as_str(&doc::get(entry, "state").unwrap_or_else(doc::null)).unwrap_or_default(),
@@ -4492,37 +4961,41 @@ fn symbolize_reply(message: Doc) -> Doc {
     message
 }
 
-fn instance_ref(id: ActorId) -> Doc {
-    doc::object([
-        ("kind", doc::symbol("kith.instance")),
-        ("id", doc::number(id.0 as f64)),
-    ])
-}
-
-fn instance_id(value: &Doc) -> Option<ActorId> {
-    let kind = doc::as_symbol(&doc::get(value, "kind")?)?;
-    if kind != "kith.instance" {
-        return None;
+fn reseal_holds(value: &Doc, seals: &HashMap<ActorId, String>) -> Doc {
+    if host::is_hold_bytes(value) {
+        return value.clone();
     }
-    Some(ActorId(doc::as_u64(&doc::get(value, "id")?)?))
-}
-
-fn collect_instance_refs(value: &Doc, into: &mut Vec<ActorId>) {
-    if let Some(id) = instance_id(value) {
-        into.push(id);
-        return;
+    if let Some(kind) = doc::get(value, "kind").and_then(|kind| doc::as_symbol(&kind)) {
+        if kind == "kith.instance" {
+            if let Some(id) = doc::get(value, "id").and_then(|id| doc::as_u64(&id)) {
+                if let Some(seal) = seals.get(&ActorId(id)) {
+                    return host::hold_bytes(seal);
+                }
+            }
+            if let Some(seal) = doc::get(value, "seal").and_then(|seal| doc::as_str(&seal)) {
+                if seals.values().any(|live| live == &seal) {
+                    return host::hold_bytes(&seal);
+                }
+            }
+            return value.clone();
+        }
     }
     if let Some(items) = doc::items(value) {
-        for item in items {
-            collect_instance_refs(&item, into);
-        }
-        return;
+        return doc::array(items.iter().map(|item| reseal_holds(item, seals)));
     }
     if let Some(entries) = doc::entries(value) {
-        for (_, child) in entries {
-            collect_instance_refs(&child, into);
-        }
+        return doc::object(
+            entries
+                .into_iter()
+                .map(|(key, child)| (key, reseal_holds(&child, seals))),
+        );
     }
+    value.clone()
+}
+
+fn pattern_is_any(pattern: &Json) -> bool {
+    let pattern = peel_pattern(pattern);
+    pattern.get("kind").and_then(Json::as_str) == Some("any")
 }
 
 /// `[Tree*]` is an `into` of a zero-or-more quantifier of a resolve named
@@ -4589,7 +5062,39 @@ fn quantifier_min(pattern: &Json) -> i64 {
     }
 }
 
+fn redact_holds(value: &Doc) -> Doc {
+    if host::is_hold_bytes(value) {
+        return doc::object([("kind", doc::symbol("kith.instance"))]);
+    }
+    if let Some(items) = doc::items(value) {
+        return doc::array(items.iter().map(redact_holds));
+    }
+    if let Some(entries) = doc::entries(value) {
+        return doc::object(
+            entries
+                .into_iter()
+                .map(|(key, child)| (key, redact_holds(&child))),
+        );
+    }
+    value.clone()
+}
+
 fn project(doc: &Doc) -> Result<Json, Error> {
+    if host::is_hold_bytes(doc) {
+        return Ok(host::redacted_hold());
+    }
+    if let Some(items) = doc::items(doc) {
+        return Ok(Json::Array(
+            items.iter().map(project).collect::<Result<Vec<_>, _>>()?,
+        ));
+    }
+    if let Some(entries) = doc::entries(doc) {
+        let mut map = serde_json::Map::new();
+        for (key, value) in entries {
+            map.insert(key, project(&value)?);
+        }
+        return Ok(Json::Object(map));
+    }
     doc::to_json(doc)
 }
 

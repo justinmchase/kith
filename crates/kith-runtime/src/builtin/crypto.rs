@@ -21,6 +21,8 @@ fn hmac(args: &[Doc]) -> Result<Doc, Error> {
     if args.len() != 2 {
         return Err(Error::new("hmac_sha256 expected a key and data"));
     }
+    crate::host::reject_hold("hmac_sha256", &args[0])?;
+    crate::host::reject_hold("hmac_sha256", &args[1])?;
     let key = doc::as_bytes(&args[0]).ok_or_else(|| Error::new("hmac_sha256 expected bytes"))?;
     let data = doc::as_bytes(&args[1]).ok_or_else(|| Error::new("hmac_sha256 expected bytes"))?;
     Ok(doc::bytes(hmac_sha256(&key, &data).to_vec()))
@@ -30,6 +32,7 @@ fn one_bytes(name: &str, args: &[Doc]) -> Result<Vec<u8>, Error> {
     if args.len() != 1 {
         return Err(Error::new(format!("{name} expected bytes")));
     }
+    crate::host::reject_hold(name, &args[0])?;
     doc::as_bytes(&args[0]).ok_or_else(|| Error::new(format!("{name} expected bytes")))
 }
 

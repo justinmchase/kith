@@ -51,6 +51,8 @@ their own.
   handle a `send down` ignores it. An element of an array field that does not
   handle the offer ignores it, including when the array is empty. A field
   value that is not an array is sent to that one instance.
+  [Reflection](./reflection.spec.md) MAY read a snapshot of a named
+  instance. That read does not send and does not cause behavior.
 - **Machines.** Component behavior is a state machine: a matched
   message may send, assign, and `complete`. Actor `send` / `goto` /
   `complete` are statements. Host I/O is Uffda invocation syntax, not a
@@ -111,7 +113,9 @@ Kith programs are meant to be checked by running them many times while varying
 everything outside a machine's control. The language MUST stay checkable.
 
 - Every source of variation MUST be explicit at an actor's edges: the messages
-  that arrive and their order, and the dispatcher's choice among ready actors.
+  that arrive and their order, the dispatcher's choice among ready actors,
+  and any live neighbor snapshot a turn reads
+  ([reflection](./reflection.spec.md), [dispatch](./dispatch.spec.md#fairness-and-variation)).
 - A machine given the same state and the same enabling message MUST take the
   same transition and send the same messages.
 - A feature that would hide a source of variation inside a machine MUST NOT

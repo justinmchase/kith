@@ -1,5 +1,5 @@
 ---
-id: reflection-004
+id: reflection-014
 title: The child tree includes port children and unnamed children
 spec_ref:
   - .agents/specifications/reflection.spec.md#live-instances
@@ -24,4 +24,4 @@ Expected behavior:
 
 Postconditions:
 
-- Tests: `tests/reflect.rs` (`req:reflection-004`).
+- Tests: `tests/host_reflect.rs` (`req:reflection-014`).

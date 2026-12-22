@@ -23,12 +23,14 @@ use uffda_runtime::codec::data::DataDocument;
 use uffda_runtime::resolver::Resolver;
 use url::Url;
 
+pub(crate) use edge::sanitize_io_reply;
 pub use edge::{
     begin_listen, spawn_job, step, stop_listen, Edge, Host, Incoming, IoDone, IoShared, Job,
     ListenOn, Outcome,
 };
 pub use identity::{random_bytes as id_random, text as id_text};
 pub use random::{bernoulli, entropy_seed, normal, random_seed, range, uniform, unit, Generator};
+pub(crate) use rules::match_with_rules_holds;
 pub use rules::{match_with_rules, uses_rule};
 pub use stream::Pipe;
 pub use time::{instant_doc, instant_text, parse_instant, process_zone, wall_millis, zone_value};

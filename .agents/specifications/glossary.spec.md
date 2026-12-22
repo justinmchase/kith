@@ -48,7 +48,8 @@ capitals.
 - **Port**: a typed named slot on a component for one child
   (`name: Kind;`). `Kind` is a component or a
   [contract](./contracts.spec.md). The scene fills it.
-  `send to name` addresses that instance.
+  `send to name` addresses that instance. In every handler, the port name
+  is that child instance.
 - **Contract**: a named message protocol written as phases: in each phase,
   the inbound and outbound patterns and the phase each moves to. It is not a
   component. A component may claim at most one contract and then implements
@@ -62,10 +63,10 @@ capitals.
   or scene that applies a decorator.
 - **Metadata**: the object of applied decorator return values on one
   declaration, keyed by decorator name.
-- **Reflection**: a host observation of a prepared program or a live
-  instance, including declaration metadata, machine state, the child
-  tree, and expression AST. It is not a message. [Reflection](./reflection.spec.md)
-  defines the host API.
+- **Reflection**: a handler read of one live instance through `(reflect I)`,
+  plus one-hop navigation. Host observation of a prepared program or a
+  live `World` MAY remain as tooling. [Reflection](./reflection.spec.md)
+  defines both.
 - **Test scene**: a scene with `Test` metadata. [Testing](./testing.spec.md)
   defines discovery and `kith test`.
 - **Fixture**: a component with `Fixture` metadata, supplied to test scenes
@@ -97,7 +98,8 @@ capitals.
   children, and mailbox.
 - **Child**: an instance owned by another instance. Ownership is has-a.
 - **Parent**: the instance that owns a child. An instance other than the root
-  has exactly one parent.
+  has exactly one parent. In every handler, `parent` is that instance, or
+  `null` at the root.
 - **Tree**: the has-a ownership graph of a running program. It is a tree: no
   instance has two parents, and no instance is its own ancestor.
 
@@ -142,6 +144,16 @@ capitals.
   dispatcher time, 4 of increment, and 4 of random. A normal runtime starts
   the dispatcher clock at the current wall time. The call is the mint. A
   handler that does not evaluate it does not receive an id.
+- **Reflect**: the host callable `(reflect I)`. It returns a snapshot of
+  one live instance. It is not a Uffda global and not an import. It does
+  not send. [Reflection](./reflection.spec.md) defines the snapshot.
+- **Instance snapshot**: the object `(reflect I)` returns for one instance:
+  kind, current state, declared states, completion, metadata, in-scope
+  fields, claimed contracts, the port this instance fills, and declared
+  ports. It does not include children.
+- **Navigate**: the host callables `(parent I)`, `(child I name)`, and
+  `(children I)`. Each call is one hop and returns instance values, `null`,
+  or an array of instance values.
 - **Consume**: a matched transition that handles a message so the message does
   not continue on its route.
 
